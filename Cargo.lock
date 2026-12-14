@@ -1063,6 +1063,7 @@ dependencies = [
  "daly-hyprland",
  "daly-ipc",
  "daly-system",
+ "daly-theme",
  "serde_json",
  "tokio",
  "tracing",

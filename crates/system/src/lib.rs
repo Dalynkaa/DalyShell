@@ -445,7 +445,32 @@ pub fn apply_night_light(enabled: bool, kelvin: u32) -> Result<(), String> {
     }
 }
 
-/// Apply live monitor resolution, refresh rate, and scale via Hyprland `hyprctl keyword monitor`.
+/// Apply live monitor resolution, refresh rate, position, scale, and rotation via
+/// Hyprland 0.57 Lua (`hyprctl eval 'hl.monitor(...)'`), with fallback to legacy `hyprctl keyword monitor` and Sway.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_monitor_config_full(
+    name: &str,
+    width: u32,
+    height: u32,
+    refresh_hz: f32,
+    position: Option<(i32, i32)>,
+    scale: f32,
+    transform: u8,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::apply_monitor_config_full(
+            name, width, height, refresh_hz, position, scale, transform,
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (name, width, height, refresh_hz, position, scale, transform);
+        Err("Monitor mode switching is only supported on Linux Hyprland".to_string())
+    }
+}
+
+/// Apply live monitor resolution, refresh rate, and scale (preserving auto position & 0° transform).
 pub fn apply_monitor_config(
     name: &str,
     width: u32,
@@ -453,15 +478,7 @@ pub fn apply_monitor_config(
     refresh_hz: f32,
     scale: f32,
 ) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    {
-        linux::apply_monitor_config(name, width, height, refresh_hz, scale)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (name, width, height, refresh_hz, scale);
-        Err("Monitor mode switching is only supported on Linux Hyprland".to_string())
-    }
+    apply_monitor_config_full(name, width, height, refresh_hz, None, scale, 0)
 }
 
 /// Probe real host OS, kernel, CPU, RAM, and uptime details.
@@ -1815,33 +1832,88 @@ mod linux {
         Ok(())
     }
 
-    pub fn apply_monitor_config(
+    pub fn apply_monitor_config_full(
         name: &str,
         width: u32,
         height: u32,
         refresh_hz: f32,
+        position: Option<(i32, i32)>,
         scale: f32,
+        transform: u8,
     ) -> Result<(), String> {
+        let safe_name: String = name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+            .collect();
+        if safe_name.is_empty() {
+            return Err("Invalid monitor output name".into());
+        }
+        let scale = scale.clamp(0.5, 3.0);
+        let transform = transform % 8;
+
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            let spec = format!("{name},{width}x{height}@{refresh_hz:.2},auto,{scale:.2}");
-            let status = Command::new("hyprctl")
-                .args(["keyword", "monitor", &spec])
-                .status()
-                .map_err(|e| e.to_string())?;
-            if status.success() {
+            let explicit_mode = if width > 0 && height > 0 && refresh_hz > 1.0 {
+                format!("{width}x{height}@{refresh_hz:.2}")
+            } else {
+                "preferred".to_string()
+            };
+            let pos = match position {
+                Some((x, y)) => format!("{x}x{y}"),
+                None => "auto".to_string(),
+            };
+
+            let run_eval = |mode: &str| -> bool {
+                let lua = format!(
+                    "hl.monitor({{ output = \"{safe_name}\", mode = \"{mode}\", position = \"{pos}\", scale = {scale:.2}, transform = {transform} }})"
+                );
+                Command::new("hyprctl")
+                    .args(["eval", &lua])
+                    .output()
+                    .ok()
+                    .is_some_and(|o| {
+                        let out = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
+                        let err = String::from_utf8_lossy(&o.stderr).to_ascii_lowercase();
+                        o.status.success()
+                            && !out.contains("error")
+                            && !out.contains("invalid")
+                            && !out.contains("unknown")
+                            && !err.contains("error")
+                    })
+            };
+
+            // 1. Native Hyprland 0.57+ Lua runtime call (`hyprctl eval`)
+            if run_eval(&explicit_mode)
+                || (explicit_mode != "preferred" && run_eval("preferred"))
+            {
                 return Ok(());
             }
-            return Err(format!("hyprctl monitor update failed for {name}"));
+
+            // 2. Fallback for legacy Hyprland (<0.57 `.conf` keyword)
+            for mode in [&explicit_mode, "preferred"] {
+                let spec = format!(
+                    "{safe_name},{mode},{pos},{scale:.2},transform,{transform}"
+                );
+                if let Ok(o) = Command::new("hyprctl")
+                    .args(["keyword", "monitor", &spec])
+                    .output()
+                {
+                    let out = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
+                    if o.status.success() && out.trim() == "ok" {
+                        return Ok(());
+                    }
+                }
+            }
+            return Err(format!("hyprctl monitor update failed for {safe_name}"));
         }
         if std::env::var_os("SWAYSOCK").is_some() {
             let status = Command::new("swaymsg")
-                .arg(format!("output {name} scale {scale:.2}"))
+                .arg(format!("output {safe_name} scale {scale:.2}"))
                 .status()
                 .map_err(|e| e.to_string())?;
             if status.success() {
                 return Ok(());
             }
-            return Err(format!("swaymsg output scale failed for {name}"));
+            return Err(format!("swaymsg output scale failed for {safe_name}"));
         }
         Err("No supported Wayland compositor active".into())
     }

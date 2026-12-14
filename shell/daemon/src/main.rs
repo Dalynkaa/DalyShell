@@ -49,7 +49,7 @@ fn main() {
             let mut snapshot = ShellSnapshot::with_config(cfg.clone());
             let mut connected = false;
 
-            let (mut bar, bar_init_task) = BarHost::open(cx, &snapshot, false, &bridge);
+            let (mut bar, bar_init_tasks) = BarHost::open(cx, &snapshot, false, &bridge);
             let mut launcher = LauncherHost::new();
             let mut control = ControlHost::default();
             let mut notify = NotifyHost::default();
@@ -63,7 +63,13 @@ fn main() {
             let mut paper = PaperDockHost::default();
 
             cx.spawn(async move |cx| {
-                bar.set_initial(bar_init_task.await.ok());
+                let mut bar_handles = Vec::with_capacity(bar_init_tasks.len());
+                for task in bar_init_tasks {
+                    if let Ok(h) = task.await {
+                        bar_handles.push(h);
+                    }
+                }
+                bar.set_initial(bar_handles);
 
                 while let Some(msg) = std::future::poll_fn(|w| rx.poll_recv(w)).await {
                     match msg {

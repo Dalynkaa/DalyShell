@@ -7,7 +7,7 @@ use daly_hyprland::{CompositorStatus, HyprlandConfigGenerator};
 use daly_ipc::{IpcEvent, IpcRequest, ShellSnapshot};
 use daly_renderer::ShaderRegistry;
 use daly_system::{
-    BluetoothDevice, HostInfo, ServiceAvailability, WifiNetwork, apply_monitor_config,
+    BluetoothDevice, HostInfo, ServiceAvailability, WifiNetwork, apply_monitor_config_full,
     apply_night_light, connect_wifi_ssid, launch_command, list_bluetooth_devices, play_test_sound,
     probe_host_info, scan_wifi_networks, set_audio_muted, set_audio_volume,
     set_bluetooth_device_connected, set_bluetooth_enabled, set_brightness_percent,
@@ -1715,9 +1715,14 @@ impl SettingsView {
                                                 let mut list = list_c.clone();
                                                 if let Some(m) = list.get_mut(sel_idx) {
                                                     m.refresh_hz = hz;
-                                                    let _ = apply_monitor_config(
-                                                        &m.name, m.width, m.height, m.refresh_hz,
+                                                    let _ = apply_monitor_config_full(
+                                                        &m.name,
+                                                        m.width,
+                                                        m.height,
+                                                        m.refresh_hz,
+                                                        None,
                                                         m.scale,
+                                                        m.transform,
                                                     );
                                                 }
                                                 v.snapshot.config.display.monitors = list;
@@ -1742,10 +1747,31 @@ impl SettingsView {
                                                 let mut list = list_c.clone();
                                                 if let Some(m) = list.get_mut(sel_idx) {
                                                     m.scale = sc;
-                                                    let _ = apply_monitor_config(
-                                                        &m.name, m.width, m.height, m.refresh_hz,
+                                                    match apply_monitor_config_full(
+                                                        &m.name,
+                                                        m.width,
+                                                        m.height,
+                                                        m.refresh_hz,
+                                                        None,
                                                         m.scale,
-                                                    );
+                                                        m.transform,
+                                                    ) {
+                                                        Ok(()) => {
+                                                            v.status_note = Some(format!(
+                                                                "{} scale {sc}× applied",
+                                                                m.name
+                                                            ));
+                                                            if let Some(live) = v
+                                                                .snapshot
+                                                                .monitors
+                                                                .iter_mut()
+                                                                .find(|lm| lm.name == m.name)
+                                                            {
+                                                                live.scale = sc;
+                                                            }
+                                                        }
+                                                        Err(e) => v.status_note = Some(e),
+                                                    }
                                                 }
                                                 v.snapshot.config.display.monitors = list;
                                                 v.commit_config(cx);
@@ -1769,6 +1795,15 @@ impl SettingsView {
                                                 let mut list = list_c.clone();
                                                 if let Some(m) = list.get_mut(sel_idx) {
                                                     m.transform = tr;
+                                                    let _ = apply_monitor_config_full(
+                                                        &m.name,
+                                                        m.width,
+                                                        m.height,
+                                                        m.refresh_hz,
+                                                        None,
+                                                        m.scale,
+                                                        m.transform,
+                                                    );
                                                 }
                                                 v.snapshot.config.display.monitors = list;
                                                 v.commit_config(cx);
@@ -1789,11 +1824,67 @@ impl SettingsView {
                                 ))
                             })
                             .rows(self.snapshot.monitors.iter().enumerate().map(|(idx, m)| {
-                                let name_1 = m.name.clone();
-                                let name_2 = m.name.clone();
-                                let name_3 = m.name.clone();
-                                let name_4 = m.name.clone();
                                 let (w, h, hz) = (m.width, m.height, m.refresh_rate);
+                                let mut seg = SegmentedControl::new(format!("mon-sc-{idx}"));
+                                for sc in [1.0_f32, 1.25, 1.5, 2.0] {
+                                    let mon_name = m.name.clone();
+                                    seg = seg.option(
+                                        format!("{sc}×"),
+                                        (m.scale - sc).abs() < 0.05,
+                                        cx.listener(move |v, _, _, cx| {
+                                            match apply_monitor_config_full(
+                                                &mon_name,
+                                                w,
+                                                h,
+                                                hz,
+                                                None,
+                                                sc,
+                                                0,
+                                            ) {
+                                                Ok(()) => {
+                                                    v.status_note = Some(format!(
+                                                        "{mon_name} scale {sc}× applied"
+                                                    ));
+                                                    if let Some(live) = v
+                                                        .snapshot
+                                                        .monitors
+                                                        .iter_mut()
+                                                        .find(|lm| lm.name == mon_name)
+                                                    {
+                                                        live.scale = sc;
+                                                    }
+                                                }
+                                                Err(e) => v.status_note = Some(e),
+                                            }
+                                            if let Some(saved) = v
+                                                .snapshot
+                                                .config
+                                                .display
+                                                .monitors
+                                                .iter_mut()
+                                                .find(|sm| sm.name == mon_name)
+                                            {
+                                                saved.scale = sc;
+                                            } else {
+                                                let offset_x = (idx as i32)
+                                                    * ((w as f32 / sc).round() as i32);
+                                                v.snapshot.config.display.monitors.push(
+                                                    MonitorLayoutConfig {
+                                                        name: mon_name.clone(),
+                                                        width: w,
+                                                        height: h,
+                                                        refresh_hz: hz,
+                                                        x: offset_x,
+                                                        y: 0,
+                                                        scale: sc,
+                                                        transform: 0,
+                                                    },
+                                                );
+                                            }
+                                            v.commit_config(cx);
+                                        }),
+                                    );
+                                }
                                 SettingRow::with_desc(
                                     format!(
                                         "{}{}",
@@ -1801,64 +1892,7 @@ impl SettingsView {
                                         if m.focused { " · Primary" } else { "" }
                                     ),
                                     format!("{w}×{h} @ {hz:.0}Hz · Scale {:.2}×", m.scale),
-                                    SegmentedControl::new(format!("mon-sc-{idx}"))
-                                        .option(
-                                            "1.0×",
-                                            (m.scale - 1.0).abs() < 0.05,
-                                            cx.listener(move |v, _, _, cx| {
-                                                match apply_monitor_config(&name_1, w, h, hz, 1.0) {
-                                                    Ok(()) => {
-                                                        v.status_note =
-                                                            Some(format!("{name_1} scale 1.0×"))
-                                                    }
-                                                    Err(e) => v.status_note = Some(e),
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .option(
-                                            "1.25×",
-                                            (m.scale - 1.25).abs() < 0.05,
-                                            cx.listener(move |v, _, _, cx| {
-                                                match apply_monitor_config(&name_2, w, h, hz, 1.25)
-                                                {
-                                                    Ok(()) => {
-                                                        v.status_note =
-                                                            Some(format!("{name_2} scale 1.25×"))
-                                                    }
-                                                    Err(e) => v.status_note = Some(e),
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .option(
-                                            "1.5×",
-                                            (m.scale - 1.5).abs() < 0.05,
-                                            cx.listener(move |v, _, _, cx| {
-                                                match apply_monitor_config(&name_3, w, h, hz, 1.5) {
-                                                    Ok(()) => {
-                                                        v.status_note =
-                                                            Some(format!("{name_3} scale 1.5×"))
-                                                    }
-                                                    Err(e) => v.status_note = Some(e),
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .option(
-                                            "2.0×",
-                                            (m.scale - 2.0).abs() < 0.05,
-                                            cx.listener(move |v, _, _, cx| {
-                                                match apply_monitor_config(&name_4, w, h, hz, 2.0) {
-                                                    Ok(()) => {
-                                                        v.status_note =
-                                                            Some(format!("{name_4} scale 2.0×"))
-                                                    }
-                                                    Err(e) => v.status_note = Some(e),
-                                                }
-                                                cx.notify();
-                                            }),
-                                        ),
+                                    seg,
                                 )
                                 .into_any_element()
                             })),

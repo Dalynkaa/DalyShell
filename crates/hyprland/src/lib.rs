@@ -605,17 +605,23 @@ impl HyprlandConfigGenerator {
         if !config.display.monitors.is_empty() {
             out.push_str("-- Saved display arrangement\n");
             for mon in &config.display.monitors {
-                let mode = format!("{}x{}@{:.2}", mon.width, mon.height, mon.refresh_hz);
+                let mode = if mon.width > 0 && mon.height > 0 && mon.refresh_hz > 1.0 {
+                    format!("{}x{}@{:.2}", mon.width, mon.height, mon.refresh_hz)
+                } else {
+                    "preferred".to_string()
+                };
                 let pos = format!("{}x{}", mon.x, mon.y);
                 out.push_str(&format!(
                     "hl.monitor({{\n\
-                     \x20   output   = \"{}\",\n\
-                     \x20   mode     = \"{mode}\",\n\
-                     \x20   position = \"{pos}\",\n\
-                     \x20   scale    = {:.2},\n\
+                     \x20   output    = \"{}\",\n\
+                     \x20   mode      = \"{mode}\",\n\
+                     \x20   position  = \"{pos}\",\n\
+                     \x20   scale     = {:.2},\n\
+                     \x20   transform = {},\n\
                      }})\n",
                     escape_lua_string(&mon.name),
                     mon.scale.clamp(0.5, 3.0),
+                    mon.transform % 8,
                 ));
             }
             out.push('\n');

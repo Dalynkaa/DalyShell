@@ -440,7 +440,70 @@ impl DalyCore {
             }
         });
 
-        // 2. Video wallpaper auto-pause (fullscreen / Game Mode) + Day/Night & Auto-Rotate schedule.
+        // 2. Startup wallpaper restore (or auto-generate & apply bundled Flat Dark wallpaper on first boot)
+        //    + Video wallpaper auto-pause + Day/Night & Auto-Rotate schedule.
+        let state_wp_boot = self.state.clone();
+        let events_wp_boot = self.events.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+            let wp_cfg = { state_wp_boot.lock().await.config.wallpaper.clone() };
+            let target: Option<std::path::PathBuf> = wp_cfg
+                .current_path
+                .as_ref()
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_file());
+
+            let resolved = if let Some(p) = target {
+                Some(p)
+            } else {
+                let folders = wp_cfg.folder_paths.clone();
+                tokio::task::spawn_blocking(move || {
+                    let existing = daly_system::scan_wallpaper_folders(&folders);
+                    if let Some(first) = existing.into_iter().next() {
+                        return Some(first);
+                    }
+                    let dir = folders.first().map(std::path::PathBuf::from)?;
+                    let generated = daly_theme::wallpaper::generate_bundled_wallpapers(&dir);
+                    generated.into_iter().next()
+                })
+                .await
+                .ok()
+                .flatten()
+            };
+
+            if let Some(wp_path) = resolved {
+                let wp_str = wp_path.to_string_lossy().to_string();
+                let fit = wp_cfg.fit_mode;
+                let transition = wp_cfg.transition;
+                let transition_ms = wp_cfg.transition_ms;
+                let wp_apply = wp_path.clone();
+                let res = tokio::task::spawn_blocking(move || {
+                    daly_system::apply_wallpaper(&wp_apply, fit, transition, transition_ms)
+                })
+                .await
+                .ok();
+                if let Some(Ok(msg)) = res {
+                    tracing::info!(path = %wp_str, msg = %msg, "applied startup wallpaper");
+                    let snap = {
+                        let mut guard = state_wp_boot.lock().await;
+                        if guard.config.wallpaper.current_path.as_deref() != Some(wp_str.as_str()) {
+                            guard.config.wallpaper.current_path = Some(wp_str);
+                            let _ = guard.store.save(&guard.config);
+                            guard.snapshot.config = guard.config.clone();
+                            Some(guard.snapshot.clone())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(s) = snap {
+                        let _ = events_wp_boot.send(IpcEvent::StateUpdated {
+                            snapshot: Box::new(s),
+                        });
+                    }
+                }
+            }
+        });
+
         let state_wp = self.state.clone();
         let events_wp = self.events.clone();
         tokio::spawn(async move {
@@ -1762,6 +1825,17 @@ fn apply_compositor_config_live(config: &DalyConfig) {
                 let _ = std::process::Command::new("hyprctl")
                     .args(["--batch", &batch])
                     .output();
+                for mon in &cfg.display.monitors {
+                    let _ = daly_system::apply_monitor_config_full(
+                        &mon.name,
+                        mon.width,
+                        mon.height,
+                        mon.refresh_hz,
+                        Some((mon.x, mon.y)),
+                        mon.scale,
+                        mon.transform,
+                    );
+                }
                 return;
             }
 

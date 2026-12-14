@@ -7,8 +7,8 @@ use daly_widgets::bar_view::{BarMotion, DalyBarStrip};
 use daly_widgets::ipc_bridge::{BridgeMsg, CoreIpcBridge};
 use daly_widgets::set_theme;
 use gpui::{
-    App, AppContext, Context, IntoElement, ParentElement, QuitMode, Render, Styled, Window,
-    WindowHandle, div,
+    App, AppContext, Context, DisplayId, IntoElement, ParentElement, QuitMode, Render, Styled,
+    Window, WindowHandle, div,
 };
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
@@ -181,26 +181,53 @@ impl Render for DalyBarView {
     }
 }
 
-fn open_bar_window(
+pub type BarOpenTask = gpui::Task<anyhow::Result<WindowHandle<DalyBarView>>>;
+
+fn open_bar_window_on(
     cx: &mut App,
+    display_id: Option<DisplayId>,
     snapshot: ShellSnapshot,
     connected: bool,
     bridge: CoreIpcBridge,
-) -> gpui::Task<anyhow::Result<WindowHandle<DalyBarView>>> {
+) -> BarOpenTask {
     let spec = ShellSurfaceSpec::top_bar(
         snapshot.config.bar.position,
         snapshot.config.bar.style,
         snapshot.config.bar.height,
     );
-    let opts = spec.into_window_options(cx);
+    let opts = spec.into_window_options_for_display(display_id, cx);
     cx.open_window(opts, move |_, cx| {
         cx.new(|cx| DalyBarView::new(cx, snapshot, connected, bridge))
     })
 }
 
-/// Unified daemon host for `DalyBar` inside `daly-shell`.
+fn current_display_ids(cx: &App) -> Vec<DisplayId> {
+    cx.displays().into_iter().map(|d| d.id()).collect()
+}
+
+fn open_bar_windows(
+    cx: &mut App,
+    snapshot: &ShellSnapshot,
+    connected: bool,
+    bridge: &CoreIpcBridge,
+) -> (Vec<DisplayId>, Vec<BarOpenTask>) {
+    let ids = current_display_ids(cx);
+    let targets: Vec<Option<DisplayId>> = if ids.is_empty() {
+        vec![None]
+    } else {
+        ids.iter().copied().map(Some).collect()
+    };
+    let tasks = targets
+        .into_iter()
+        .map(|disp| open_bar_window_on(cx, disp, snapshot.clone(), connected, bridge.clone()))
+        .collect();
+    (ids, tasks)
+}
+
+/// Unified multi-monitor daemon host for `DalyBar` inside `daly-shell`.
 pub struct BarHost {
-    handle: Option<WindowHandle<DalyBarView>>,
+    handles: Vec<WindowHandle<DalyBarView>>,
+    known_displays: Vec<DisplayId>,
     current_geo: BarGeometry,
 }
 
@@ -210,20 +237,21 @@ impl BarHost {
         snapshot: &ShellSnapshot,
         connected: bool,
         bridge: &CoreIpcBridge,
-    ) -> (Self, gpui::Task<anyhow::Result<WindowHandle<DalyBarView>>>) {
+    ) -> (Self, Vec<BarOpenTask>) {
         let current_geo = BarGeometry::from_cfg(&snapshot.config);
-        let task = open_bar_window(cx, snapshot.clone(), connected, bridge.clone());
+        let (known_displays, tasks) = open_bar_windows(cx, snapshot, connected, bridge);
         (
             Self {
-                handle: None,
+                handles: Vec::new(),
+                known_displays,
                 current_geo,
             },
-            task,
+            tasks,
         )
     }
 
-    pub fn set_initial(&mut self, handle: Option<WindowHandle<DalyBarView>>) {
-        self.handle = handle;
+    pub fn set_initial(&mut self, handles: Vec<WindowHandle<DalyBarView>>) {
+        self.handles = handles;
     }
 
     pub async fn sync(
@@ -234,31 +262,45 @@ impl BarHost {
         cx: &mut gpui::AsyncApp,
     ) {
         let next_geo = BarGeometry::from_cfg(&snapshot.config);
-        let should_reopen = next_geo != self.current_geo;
+        let next_displays = cx.update(|cx| current_display_ids(cx));
+        let should_reopen = next_geo != self.current_geo
+            || next_displays != self.known_displays
+            || self.handles.is_empty();
         self.current_geo = next_geo;
+
         if should_reopen {
-            let old = self.handle.take();
+            let old = std::mem::take(&mut self.handles);
             let s = snapshot.clone();
             let b = bridge.clone();
-            let task = cx.update(|cx| open_bar_window(cx, s, connected, b));
-            if let Ok(next_h) = task.await {
-                self.handle = Some(next_h);
-                if let Some(old_h) = old {
-                    cx.update(|cx| {
-                        let _ = old_h.update(cx, |_, win, _| win.remove_window());
-                    });
+            let (disp_ids, tasks) = cx.update(|cx| open_bar_windows(cx, &s, connected, &b));
+            let mut next_handles = Vec::with_capacity(tasks.len());
+            for t in tasks {
+                if let Ok(h) = t.await {
+                    next_handles.push(h);
                 }
-            } else {
-                self.handle = old;
             }
-        } else if let Some(h) = &self.handle {
+            if !next_handles.is_empty() {
+                self.handles = next_handles;
+                self.known_displays = disp_ids;
+                cx.update(|cx| {
+                    for old_h in old {
+                        let _ = old_h.update(cx, |_, win, _| win.remove_window());
+                    }
+                });
+            } else {
+                self.handles = old;
+            }
+        } else {
             let s = snapshot.clone();
             cx.update(|cx| {
-                let _ = h.update(cx, |v, _, cx| {
-                    v.connected_to_core = connected;
-                    v.apply_snapshot(s);
-                    cx.notify();
-                });
+                for h in &self.handles {
+                    let snap = s.clone();
+                    let _ = h.update(cx, |v, _, cx| {
+                        v.connected_to_core = connected;
+                        v.apply_snapshot(snap);
+                        cx.notify();
+                    });
+                }
             });
         }
     }
@@ -283,20 +325,21 @@ pub fn run_standalone() {
             let (bridge, mut rx) = CoreIpcBridge::connect();
             let mut snapshot = ShellSnapshot::with_config(cfg.clone());
             let mut connected = false;
-            let mut current_geo = BarGeometry::from_cfg(&cfg);
-            let initial_task = open_bar_window(cx, snapshot.clone(), false, bridge.clone());
+            let (mut bar, init_tasks) = BarHost::open(cx, &snapshot, false, &bridge);
 
             cx.spawn(async move |cx| {
-                let mut bar_handle: Option<WindowHandle<DalyBarView>> = initial_task.await.ok();
+                let mut handles = Vec::with_capacity(init_tasks.len());
+                for t in init_tasks {
+                    if let Ok(h) = t.await {
+                        handles.push(h);
+                    }
+                }
+                bar.set_initial(handles);
 
                 while let Some(msg) = std::future::poll_fn(|w| rx.poll_recv(w)).await {
-                    let mut should_reopen = false;
                     match msg {
                         BridgeMsg::Connected(snap) => {
                             connected = true;
-                            let next_geo = BarGeometry::from_cfg(&snap.config);
-                            should_reopen = next_geo != current_geo;
-                            current_geo = next_geo;
                             snapshot = *snap;
                             bridge.send(IpcRequest::SetSurfaceVisible {
                                 surface: ShellSurface::Bar,
@@ -307,15 +350,9 @@ pub fn run_standalone() {
                             connected = false;
                         }
                         BridgeMsg::Event(IpcEvent::StateUpdated { snapshot: snap }) => {
-                            let next_geo = BarGeometry::from_cfg(&snap.config);
-                            should_reopen = next_geo != current_geo;
-                            current_geo = next_geo;
                             snapshot = *snap;
                         }
                         BridgeMsg::Event(IpcEvent::ConfigUpdated { config }) => {
-                            let next_geo = BarGeometry::from_cfg(&config);
-                            should_reopen = next_geo != current_geo;
-                            current_geo = next_geo;
                             snapshot.config = *config;
                         }
                         _ => continue,
@@ -326,34 +363,7 @@ pub fn run_standalone() {
                         &snapshot.config.effects,
                     );
                     cx.update(|cx| set_theme(cx, tokens));
-
-                    if should_reopen {
-                        // Recreate Wayland LayerShell surface for live Top/Bottom/Height/Floating changes
-                        let old = bar_handle.take();
-                        let s = snapshot.clone();
-                        let b = bridge.clone();
-                        let task = cx.update(|cx| open_bar_window(cx, s, connected, b));
-                        if let Ok(next_h) = task.await {
-                            bar_handle = Some(next_h);
-                            if let Some(old_h) = old {
-                                cx.update(|cx| {
-                                    let _ = old_h.update(cx, |_, win, _| win.remove_window());
-                                });
-                            }
-                        } else {
-                            bar_handle = old;
-                        }
-                    } else if let Some(h) = &bar_handle {
-                        let s = snapshot.clone();
-                        let c = connected;
-                        cx.update(|cx| {
-                            let _ = h.update(cx, |v, _, cx| {
-                                v.connected_to_core = c;
-                                v.apply_snapshot(s);
-                                cx.notify();
-                            });
-                        });
-                    }
+                    bar.sync(&snapshot, connected, &bridge, cx).await;
                 }
             })
             .detach();

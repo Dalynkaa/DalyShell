@@ -125,13 +125,38 @@ pub fn apply_wallpaper(
             return Err("Install mpvpaper for live video wallpapers (.mp4/.webm/.gif)".into());
         }
 
-        // 1. Prefer `swww` for GPU-animated transitions on Hyprland / Wayland
-        if command_exists("swww") {
-            let _ = Command::new("swww-daemon")
+        // 1. Prefer `swww` (or `awww` on newer Arch) for GPU-animated transitions on Hyprland / Wayland
+        for (cli, daemon) in [("swww", "swww-daemon"), ("awww", "awww-daemon")] {
+            if !command_exists(cli) {
+                continue;
+            }
+            let ready = Command::new(cli)
+                .arg("query")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .spawn();
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ready {
+                let _ = Command::new(daemon)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+                for _ in 0..25 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    if Command::new(cli)
+                        .arg("query")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success())
+                    {
+                        break;
+                    }
+                }
+            }
             let resize = match fit {
                 WallpaperFitMode::Fill => "crop",
                 WallpaperFitMode::Fit => "fit",
@@ -144,7 +169,7 @@ pub fn apply_wallpaper(
                 WallpaperTransition::Instant => "none",
             };
             let dur = format!("{:.2}", (transition_ms as f32 / 1000.0).clamp(0.1, 3.0));
-            if let Ok(st) = Command::new("swww")
+            if let Ok(st) = Command::new(cli)
                 .args([
                     "img",
                     &path_str,
@@ -158,7 +183,7 @@ pub fn apply_wallpaper(
                 .status()
                 && st.success()
             {
-                return Ok("Applied via swww".into());
+                return Ok(format!("Applied via {cli}"));
             }
         }
 

@@ -6,9 +6,11 @@
 
 use daly_config::{BarPosition, BarStyle};
 use gpui::{
-    App, Bounds, Entity, Pixels, Render, Size, TitlebarOptions, Window, WindowBackgroundAppearance,
+    App, Bounds, DisplayId, Entity, Render, TitlebarOptions, Window, WindowBackgroundAppearance,
     WindowBounds, WindowKind, WindowOptions, point, px, size,
 };
+#[cfg(not(all(target_os = "linux", feature = "wayland")))]
+use gpui::{Pixels, Size};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceLayer {
@@ -385,8 +387,19 @@ impl ShellSurfaceSpec {
 
     /// Convert this spec into GPUI `WindowOptions` for the active platform.
     pub fn into_window_options(&self, cx: &App) -> WindowOptions {
-        let win_size: Size<Pixels> = size(px(self.width), px(self.height));
+        self.into_window_options_for_display(None, cx)
+    }
 
+    /// Convert this spec into GPUI `WindowOptions` targeting a specific Wayland output (`DisplayId`).
+    ///
+    /// Per `wlr-layer-shell`, surfaces anchored to opposite edges (`LEFT | RIGHT` or `TOP | BOTTOM`)
+    /// request `0` along that axis so the compositor stretches them cleanly to the exact logical size
+    /// of any monitor (1080p, 1440p, 4K HiDPI, ultrawide, etc.).
+    pub fn into_window_options_for_display(
+        &self,
+        display_id: Option<DisplayId>,
+        cx: &App,
+    ) -> WindowOptions {
         #[cfg(all(target_os = "linux", feature = "wayland"))]
         {
             use gpui::WindowDecorations;
@@ -417,9 +430,37 @@ impl ShellSurfaceSpec {
             };
             let margin = self.margin.map(|(t, r, b, l)| (px(t), px(r), px(b), px(l)));
 
+            // wlr-layer-shell requires 0 on an axis anchored to both opposite edges so the
+            // compositor stretches the surface across the full monitor width/height (e.g. 4K).
+            let req_w = if self.anchor.left && self.anchor.right {
+                0.0
+            } else {
+                self.width
+            };
+            let req_h = if self.anchor.top && self.anchor.bottom {
+                0.0
+            } else {
+                self.height
+            };
+            let exclusive_edge = if self.exclusive_zone.is_some_and(|z| z > 0.0) {
+                if self.anchor.top && !self.anchor.bottom {
+                    Some(Anchor::TOP)
+                } else if self.anchor.bottom && !self.anchor.top {
+                    Some(Anchor::BOTTOM)
+                } else if self.anchor.left && !self.anchor.right {
+                    Some(Anchor::LEFT)
+                } else if self.anchor.right && !self.anchor.left {
+                    Some(Anchor::RIGHT)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
             let bounds = Bounds {
                 origin: point(px(0.0), px(0.0)),
-                size: win_size,
+                size: size(px(req_w), px(req_h)),
             };
 
             let _ = cx;
@@ -434,10 +475,11 @@ impl ShellSurfaceSpec {
                     layer,
                     anchor,
                     exclusive_zone: self.exclusive_zone.map(px),
-                    exclusive_edge: None,
+                    exclusive_edge,
                     margin,
                     keyboard_interactivity,
                 }),
+                display_id,
                 is_movable: false,
                 is_resizable: false,
                 is_minimizable: false,
@@ -453,7 +495,8 @@ impl ShellSurfaceSpec {
 
         #[cfg(not(all(target_os = "linux", feature = "wayland")))]
         {
-            let bounds = Bounds::centered(None, win_size, cx);
+            let win_size: Size<Pixels> = size(px(self.width), px(self.height));
+            let bounds = Bounds::centered(display_id, win_size, cx);
             WindowOptions {
                 app_id: Some(self.namespace.clone()),
                 titlebar: Some(TitlebarOptions {
@@ -465,6 +508,7 @@ impl ShellSurfaceSpec {
                 focus: self.focus_on_open,
                 show: true,
                 kind: WindowKind::Normal,
+                display_id,
                 is_resizable: true,
                 window_background: if self.transparent {
                     WindowBackgroundAppearance::Transparent
