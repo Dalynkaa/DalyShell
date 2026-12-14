@@ -1,0 +1,27 @@
+[package]
+name = "daly-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "daly-launcher"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+daly-animation.workspace = true
+daly-config.workspace = true
+daly-extensions.workspace = true
+daly-hyprland.workspace = true
+daly-ipc.workspace = true
+daly-system.workspace = true
+daly-theme.workspace = true
+daly-wayland.workspace = true
+daly-widgets.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

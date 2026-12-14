@@ -1,0 +1,8 @@
+[Unit]
+Description=DalyShell Desktop Shell Session
+PartOf=graphical-session.target
+After=graphical-session.target
+Wants=dalyshell-core.service dalyshell-bar.service dalyshell-notify.service dalyshell-launcher.service dalyshell-osd.service
+
+[Install]
+WantedBy=graphical-session.target

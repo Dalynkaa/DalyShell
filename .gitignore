@@ -1,0 +1,12 @@
+/target
+/target-linux
+**/*.rs.bk
+.DS_Store
+*.log
+*.swp
+*.tmp
+.env
+packaging/arch/pkg
+packaging/arch/src
+packaging/arch/*.tar.*
+packaging/arch/*.pkg.tar.*

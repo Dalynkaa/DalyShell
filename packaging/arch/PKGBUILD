@@ -1,0 +1,95 @@
+# Maintainer: DalyShell Contributors
+pkgname=dalyshell-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="GPU-accelerated Wayland desktop shell ecosystem for Arch Linux and Hyprland (Rust + GPUI)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/dalynkaa/DalyShell"
+license=('MIT')
+depends=(
+  'wayland'
+  'libxkbcommon'
+  'vulkan-icd-loader'
+  'dbus'
+  'pipewire'
+  'fontconfig'
+  'freetype2'
+)
+makedepends=(
+  'cargo'
+  'rust'
+  'clang'
+  'pkgconf'
+  'git'
+)
+optdepends=(
+  'hyprland: primary Wayland compositor integration'
+  'networkmanager: Wi-Fi toggle and SSID display'
+  'bluez-utils: Bluetooth management'
+  'brightnessctl: backlight control'
+  'tesseract: DalyShot OCR screen text extraction'
+  'flatpak: Flatpak/Flathub app management in DalyPkg'
+  'polkit-kde-agent: graphical Polkit authentication for in-app DalyPkg installs'
+  'pacman-contrib: Arch pending update checks via checkupdates'
+  'power-profiles-daemon: CPU/thermal power profile switching'
+  'inter-font: default UI font'
+  'ttf-jetbrains-mono: default monospace telemetry font'
+)
+provides=('dalyshell')
+conflicts=('dalyshell')
+source=()
+
+build() {
+  cd "${startdir}/../.."
+  export RUSTUP_TOOLCHAIN=stable
+  cargo build --workspace --release --locked
+}
+
+check() {
+  cd "${startdir}/../.."
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --workspace --locked
+}
+
+package() {
+  cd "${startdir}/../.."
+  local bins=(
+    dalyshell-core
+    dalyshell-ctl
+    daly-shell
+    daly-bar
+    daly-launcher
+    daly-control
+    daly-notify
+    daly-osd
+    daly-overview
+    daly-power
+    daly-clip
+    daly-shot
+    daly-color
+    daly-media
+    daly-settings
+    daly-keys
+    daly-paper
+    daly-mon
+    daly-pkg
+    daly-welcome
+    dalyshell-showcase
+    daly-ext-demo
+  )
+  for b in "${bins[@]}"; do
+    install -Dm755 "target/release/${b}" "${pkgdir}/usr/bin/${b}"
+  done
+
+  install -Dm755 "packaging/arch/scripts/dalyshell-init.sh" "${pkgdir}/usr/bin/dalyshell-init"
+
+  install -Dm644 packaging/arch/systemd/*.service -t "${pkgdir}/usr/lib/systemd/user/"
+  install -Dm644 packaging/arch/systemd/dalyshell.target "${pkgdir}/usr/lib/systemd/user/dalyshell.target"
+  install -Dm644 packaging/arch/desktop/*.desktop -t "${pkgdir}/usr/share/applications/"
+
+  install -Dm644 assets/icons/*.svg -t "${pkgdir}/usr/share/dalyshell/icons/"
+  install -Dm644 assets/shaders/*.wgsl -t "${pkgdir}/usr/share/dalyshell/shaders/"
+  install -Dm644 docs/*.md -t "${pkgdir}/usr/share/doc/dalyshell/"
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/dalyshell/README.md"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

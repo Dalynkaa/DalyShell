@@ -1,0 +1,24 @@
+# Minimal monochrome Starship prompt matching DalyShell Flat Dark Minimalism
+add_newline = false
+format = "$directory$git_branch$git_status$rust$character"
+
+[character]
+success_symbol = "[›](bold #A78BFA)"
+error_symbol = "[›](bold #F87171)"
+
+[directory]
+style = "bold #F0F1F4"
+truncation_length = 3
+truncation_symbol = "…/"
+
+[git_branch]
+format = "[$branch]($style) "
+style = "#8E93A0"
+
+[git_status]
+format = "([$all_status$ahead_behind]($style) )"
+style = "#A78BFA"
+
+[rust]
+format = "[$version]($style) "
+style = "#8E93A0"

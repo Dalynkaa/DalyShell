@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DalySettings
+Comment=Configure DalyShell appearance, layouts, panels, and system integrations
+Exec=daly-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;
+StartupNotify=true

@@ -1,0 +1,24 @@
+FROM archlinux:latest
+
+RUN sed -i 's/^#DisableSandboxSyscalls/DisableSandboxSyscalls/; s/^#DisableSandbox/DisableSandbox/' /etc/pacman.conf \
+    && pacman --disable-sandbox -Syu --noconfirm --needed \
+       base-devel rust wayland wayland-protocols libxkbcommon \
+       hyprland sway wayvnc alacritty mesa vulkan-swrast vulkan-icd-loader \
+       dbus pipewire fontconfig freetype2 inter-font ttf-jetbrains-mono pkgconf clang git \
+    && pacman -Scc --noconfirm \
+    && useradd -m -G wheel tester \
+    && echo "tester ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/tester \
+    && mkdir -p /cargo-cache /target-linux \
+    && chown -R tester:tester /cargo-cache /target-linux
+
+WORKDIR /workspace
+
+# Clear file capabilities on sway so headless Wayland tests run under rootless Docker
+RUN setcap -r /usr/bin/sway || true
+
+# Screenshot + notification tooling for visual review of shell surfaces
+RUN pacman --disable-sandbox -Sy --noconfirm --needed grim libnotify \
+    && pacman -Scc --noconfirm
+
+RUN pacman --disable-sandbox -Sy --noconfirm --needed swaybg \
+    && pacman -Scc --noconfirm

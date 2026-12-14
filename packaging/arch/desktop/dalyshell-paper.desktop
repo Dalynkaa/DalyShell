@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DalyPaper
+Comment=Wallpapers, online Wallhaven search and dynamic theme sync
+Exec=daly-paper
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Categories=Settings;DesktopSettings;Utility;
+Keywords=wallpaper;theme;wallhaven;hyprlock;dalyshell;

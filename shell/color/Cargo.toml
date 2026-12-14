@@ -1,0 +1,22 @@
+[package]
+name = "daly-color"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "daly-color"
+path = "src/main.rs"
+
+[dependencies]
+daly-animation.workspace = true
+daly-config.workspace = true
+daly-ipc.workspace = true
+daly-system.workspace = true
+daly-theme.workspace = true
+daly-wayland.workspace = true
+daly-widgets.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

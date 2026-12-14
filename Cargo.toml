@@ -1,0 +1,71 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/config",
+    "crates/theme",
+    "crates/animation",
+    "crates/extensions",
+    "crates/ipc",
+    "crates/renderer",
+    "crates/wayland",
+    "crates/hyprland",
+    "crates/system",
+    "crates/core",
+    "crates/widgets",
+    "shell/bar",
+    "shell/launcher",
+    "shell/control",
+    "shell/notifications",
+    "shell/osd",
+    "shell/overview",
+    "shell/power",
+    "shell/clip",
+    "shell/shot",
+    "shell/color",
+    "shell/media",
+    "shell/daemon",
+    "apps/settings",
+    "apps/keys",
+    "apps/wallpaper",
+    "apps/monitor",
+    "apps/pkg",
+    "apps/welcome",
+    "apps/showcase",
+    "apps/ext-demo",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "font-kit", "runtime_shaders"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tokio = { version = "1", features = ["full"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+notify = "9"
+directories = "6"
+uuid = { version = "1", features = ["v4", "serde"] }
+naga = { version = "31", features = ["wgsl-in"] }
+chrono = { version = "0.4", features = ["clock"] }
+zbus = "6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+# Internal workspace crates
+daly-config = { path = "crates/config" }
+daly-theme = { path = "crates/theme" }
+daly-animation = { path = "crates/animation" }
+daly-extensions = { path = "crates/extensions" }
+daly-ipc = { path = "crates/ipc" }
+daly-renderer = { path = "crates/renderer" }
+daly-wayland = { path = "crates/wayland" }
+daly-hyprland = { path = "crates/hyprland" }
+daly-system = { path = "crates/system" }
+daly-widgets = { path = "crates/widgets" }

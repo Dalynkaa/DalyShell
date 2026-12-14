@@ -1,0 +1,23 @@
+[package]
+name = "daly-bar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "daly-bar"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+daly-animation.workspace = true
+daly-config.workspace = true
+daly-ipc.workspace = true
+daly-theme.workspace = true
+daly-wayland.workspace = true
+daly-widgets.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

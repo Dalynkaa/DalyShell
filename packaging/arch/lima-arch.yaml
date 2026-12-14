@@ -1,0 +1,21 @@
+minimumLimaVersion: "2.0.0"
+
+base:
+  - template:_images/archlinux
+  - template:_default/mounts
+
+cpus: 4
+memory: "6GiB"
+disk: "20GiB"
+
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -eux
+      pacman -Syu --noconfirm --needed \
+        base-devel rustup git pkgconf clang \
+        wayland wayland-protocols libxkbcommon \
+        hyprland mesa vulkan-swrast vulkan-icd-loader \
+        dbus pipewire wireplumber fontconfig freetype2 \
+        inter-font ttf-jetbrains-mono

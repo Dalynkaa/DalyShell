@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DalyPkg
+Comment=Visual Arch, AUR & Flatpak package manager for DalyShell
+Exec=daly-pkg
+Icon=system-software-install
+Terminal=false
+Categories=System;PackageManager;
+StartupWMClass=dalyshell-pkg

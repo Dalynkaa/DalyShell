@@ -1,0 +1,25 @@
+[package]
+name = "daly-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "daly-settings"
+path = "src/main.rs"
+
+[dependencies]
+daly-animation.workspace = true
+daly-config.workspace = true
+daly-extensions.workspace = true
+daly-hyprland.workspace = true
+daly-ipc.workspace = true
+daly-renderer.workspace = true
+daly-system.workspace = true
+daly-theme.workspace = true
+daly-wayland.workspace = true
+daly-widgets.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

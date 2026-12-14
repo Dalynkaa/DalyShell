@@ -1,0 +1,15 @@
+[SddmGreeterTheme]
+Name=DalyShell
+Description=Flat Dark Minimalist SDDM login screen matching DalyShell & DalyLock
+Author=DalyShell
+Copyright=(c) 2026 DalyShell
+License=MIT
+Type=sddm-theme
+Version=0.1.0
+Website=https://github.com/dalynkaa/DalyShell
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=translations
+Theme-Id=dalyshell
+Theme-API=2.0
+QtVersion=6

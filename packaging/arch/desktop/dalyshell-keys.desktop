@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DalyKeys
+Comment=Manage DalyShell and Hyprland keyboard shortcuts
+Exec=daly-keys
+Icon=preferences-desktop-keyboard
+Terminal=false
+Categories=Settings;DesktopSettings;
+StartupNotify=true

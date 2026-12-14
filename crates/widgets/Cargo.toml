@@ -1,0 +1,16 @@
+[package]
+name = "daly-widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+daly-config.workspace = true
+daly-extensions.workspace = true
+daly-hyprland.workspace = true
+daly-ipc.workspace = true
+daly-system.workspace = true
+daly-theme.workspace = true
+gpui.workspace = true
+tokio.workspace = true

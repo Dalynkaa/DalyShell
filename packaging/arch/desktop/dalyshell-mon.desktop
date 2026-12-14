@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DalyMon
+Comment=Minimalist CPU, GPU, RAM and process system monitor
+Exec=daly-mon
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=monitor;cpu;gpu;nvidia;ram;processes;dalyshell;

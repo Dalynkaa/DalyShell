@@ -1,0 +1,15 @@
+[package]
+name = "daly-theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["gpui"]
+gpui = ["dep:gpui"]
+
+[dependencies]
+daly-config.workspace = true
+gpui = { workspace = true, optional = true }
+image.workspace = true
+serde.workspace = true

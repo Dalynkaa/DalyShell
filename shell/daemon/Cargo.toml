@@ -1,0 +1,31 @@
+[package]
+name = "daly-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "daly-shell"
+path = "src/main.rs"
+
+[dependencies]
+daly-bar = { path = "../bar" }
+daly-clip = { path = "../clip" }
+daly-color = { path = "../color" }
+daly-config.workspace = true
+daly-control = { path = "../control" }
+daly-ipc.workspace = true
+daly-launcher = { path = "../launcher" }
+daly-media = { path = "../media" }
+daly-notify = { path = "../notifications" }
+daly-osd = { path = "../osd" }
+daly-overview = { path = "../overview" }
+daly-paper = { path = "../../apps/wallpaper" }
+daly-power = { path = "../power" }
+daly-shot = { path = "../shot" }
+daly-theme.workspace = true
+daly-widgets.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

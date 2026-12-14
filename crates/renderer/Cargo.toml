@@ -1,0 +1,11 @@
+[package]
+name = "daly-renderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+daly-config.workspace = true
+naga.workspace = true
+serde.workspace = true
+thiserror.workspace = true
