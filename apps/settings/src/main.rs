@@ -23,8 +23,7 @@ use daly_widgets::ipc_bridge::{BridgeMsg, CoreIpcBridge};
 use daly_widgets::{
     Badge, BadgeTone, Button, ButtonSize, ButtonVariant, ColorSwatch, ProgressBar, SearchField,
     SectionHeader, SegmentedControl, SettingRow, SettingsGroup, Slider, Toggle,
-    app_window_border_color, flat_footer_bg, flat_surface_bg, hsla, is_slider_dragging,
-    needs_client_window_rounding, overlay_top_inset, set_theme, theme,
+    app_window_border_color, hsla, is_slider_dragging, needs_client_window_rounding, overlay_top_inset, set_theme, theme,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -1625,8 +1624,8 @@ impl SettingsView {
                 );
 
                 // Proportional 2D projection of all monitors into the interactive arrangement canvas
-                const STAGE_W: f32 = 660.0;
-                const STAGE_H: f32 = 236.0;
+                const STAGE_W: f32 = 720.0;
+                const STAGE_H: f32 = 228.0;
                 let (px_per_logical, view_origin_x, view_origin_y) =
                     if let Some(drag) = self.monitor_drag {
                         (drag.px_per_logical, drag.view_origin_x, drag.view_origin_y)
@@ -1644,9 +1643,9 @@ impl SettingsView {
                         }
                         let span_w = ((max_x - min_x).max(1280)) as f32;
                         let span_h = ((max_y - min_y).max(720)) as f32;
-                        let scale_x = (STAGE_W - 96.0) / span_w;
-                        let scale_y = (STAGE_H - 68.0) / span_h;
-                        let ppl = scale_x.min(scale_y).clamp(0.032, 0.125);
+                        let scale_x = (STAGE_W - 104.0) / span_w;
+                        let scale_y = (STAGE_H - 64.0) / span_h;
+                        let ppl = scale_x.min(scale_y).clamp(0.032, 0.13);
                         let cx_log = (min_x as f32 + max_x as f32) * 0.5;
                         let cy_log = (min_y as f32 + max_y as f32) * 0.5;
                         (
@@ -1656,20 +1655,50 @@ impl SettingsView {
                         )
                     };
 
-                let stage_bg = if is_dark {
-                    ColorRgba::from_rgb8(13, 14, 19)
+                let card_bg = if is_dark {
+                    ColorRgba::from_rgb8(22, 24, 31)
                 } else {
-                    ColorRgba::from_rgb8(236, 238, 244)
+                    ColorRgba::from_rgb8(255, 255, 255)
+                };
+                let card_border = if is_dark {
+                    ColorRgba::new(1.0, 1.0, 1.0, 0.062)
+                } else {
+                    ColorRgba::new(0.0, 0.0, 0.0, 0.075)
+                };
+                let stage_bg = if is_dark {
+                    ColorRgba::from_rgb8(11, 12, 16)
+                } else {
+                    ColorRgba::from_rgb8(236, 239, 245)
+                };
+                let stage_border = if is_dark {
+                    ColorRgba::new(1.0, 1.0, 1.0, 0.06)
+                } else {
+                    ColorRgba::new(0.0, 0.0, 0.0, 0.08)
+                };
+                let grid_line = if is_dark {
+                    ColorRgba::new(1.0, 1.0, 1.0, 0.028)
+                } else {
+                    ColorRgba::new(0.0, 0.0, 0.0, 0.04)
                 };
                 let tile_bg = if is_dark {
-                    ColorRgba::from_rgb8(28, 31, 40)
+                    ColorRgba::from_rgb8(21, 24, 32)
+                } else {
+                    ColorRgba::from_rgb8(250, 251, 254)
+                };
+                let tile_selected_bg = if is_dark {
+                    ColorRgba::from_rgb8(29, 33, 45)
                 } else {
                     ColorRgba::from_rgb8(255, 255, 255)
                 };
                 let tile_border = if is_dark {
-                    ColorRgba::new(1.0, 1.0, 1.0, 0.12)
+                    ColorRgba::new(1.0, 1.0, 1.0, 0.11)
                 } else {
-                    ColorRgba::new(0.0, 0.0, 0.0, 0.14)
+                    ColorRgba::new(0.0, 0.0, 0.0, 0.13)
+                };
+                let menubar_cue = if is_dark {
+                    ColorRgba::new(1.0, 1.0, 1.0, 0.22)
+                } else {
+                    ColorRgba::new(0.0, 0.0, 0.0, 0.18)
                 };
 
                 let layouts_identify = layouts.clone();
@@ -1685,38 +1714,45 @@ impl SettingsView {
                 let layouts_swap = layouts.clone();
                 let layouts_stack = layouts.clone();
 
-                let primary_idx = layouts
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, m)| (m.x, m.y))
-                    .map(|(i, _)| i)
-                    .unwrap_or(0);
-
+                let primary_idx = cfg
+                    .display
+                    .preferred_monitor
+                    .as_deref()
+                    .and_then(|pref| layouts.iter().position(|m| m.name == pref))
+                    .unwrap_or_else(|| {
+                        layouts
+                            .iter()
+                            .enumerate()
+                            .min_by_key(|(_, m)| (m.x, m.y))
+                            .map(|(i, _)| i)
+                            .unwrap_or(0)
+                    });
+                let sel_is_primary = sel_idx == primary_idx;
+                let sel_name_for_primary = sel_mon.name.clone();
                 let (sel_lw, sel_lh) = monitor_logical_size(&sel_mon);
 
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(20.0))
-                    // 1. Interactive Drag-and-Drop Multi-Monitor Stage (macOS / Windows 11 pattern)
+                    // 1. Interactive Drag-and-Drop Multi-Monitor Studio (macOS Sequoia / Linear grade)
                     .child(
                         div()
                             .w_full()
-                            .rounded(px(t.radii.md))
-                            .bg(hsla(if is_dark {
-                                ColorRgba::new(1.0, 1.0, 1.0, 0.028)
-                            } else {
-                                ColorRgba::new(0.0, 0.0, 0.0, 0.025)
-                            }))
-                            .p(px(14.0))
+                            .rounded(px(12.0))
+                            .bg(hsla(card_bg))
+                            .border_1()
+                            .border_color(hsla(card_border))
+                            .p(px(16.0))
                             .flex()
                             .flex_col()
-                            .gap(px(12.0))
-                            // Stage Header + Identify / Reset / Apply Layout
+                            .gap(px(14.0))
+                            // Stage Header: Title + Display Switcher Pills + Identify / Apply
                             .child(
                                 div()
                                     .w_full()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .justify_between()
                                     .gap(px(10.0))
@@ -1729,6 +1765,7 @@ impl SettingsView {
                                                 div()
                                                     .text_size(px(13.5))
                                                     .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(hsla(t.text.primary))
                                                     .child("Display Arrangement"),
                                             )
                                             .child(
@@ -1736,7 +1773,7 @@ impl SettingsView {
                                                     .text_size(px(11.5))
                                                     .text_color(hsla(t.text.muted))
                                                     .child(if layouts.len() > 1 {
-                                                        "Drag displays to match your desk · Magnetic snap prevents overlaps"
+                                                        "Drag monitors to match your desk · Magnetic snap aligns edges"
                                                     } else {
                                                         "Connected display geometry and HiDPI scaling"
                                                     }),
@@ -1749,7 +1786,8 @@ impl SettingsView {
                                             .gap(px(6.0))
                                             .child(
                                                 Button::new("disp-identify", "Identify")
-                                                    .variant(ButtonVariant::Ghost)
+                                                    .icon(IconName::Monitor)
+                                                    .variant(ButtonVariant::Secondary)
                                                     .size(ButtonSize::Sm)
                                                     .on_click(cx.listener(move |v, _, _, cx| {
                                                         identify_monitors(&layouts_identify);
@@ -1794,51 +1832,78 @@ impl SettingsView {
                                             }),
                                     ),
                             )
-                            // Interactive 2D Stage Canvas
+                            // Architectural 2D Arrangement Canvas
                             .child(
                                 div()
-                                    .id("disp-canvas-stage")
+                                    .id("disp-canvas-stage-frame")
                                     .relative()
-                                    .w(px(STAGE_W))
-                                    .max_w_full()
+                                    .w_full()
                                     .h(px(STAGE_H))
-                                    .mx_auto()
-                                    .rounded(px(12.0))
+                                    .rounded(px(10.0))
                                     .bg(hsla(stage_bg))
+                                    .border_1()
+                                    .border_color(hsla(stage_border))
                                     .overflow_hidden()
-                                    // Vertical magnetic alignment guide
-                                    .when_some(self.monitor_guides.0, |d, gx| {
-                                        let sx = view_origin_x + gx as f32 * px_per_logical;
-                                        d.child(
-                                            div()
-                                                .absolute()
-                                                .top_0()
-                                                .bottom_0()
-                                                .left(px(sx))
-                                                .w(px(1.0))
-                                                .bg(hsla(t.accent.default.with_alpha(0.65))),
-                                        )
-                                    })
-                                    // Horizontal magnetic alignment guide
-                                    .when_some(self.monitor_guides.1, |d, gy| {
-                                        let sy = view_origin_y + gy as f32 * px_per_logical;
-                                        d.child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .right_0()
-                                                .top(px(sy))
-                                                .h(px(1.0))
-                                                .bg(hsla(t.accent.default.with_alpha(0.65))),
-                                        )
-                                    })
-                                    // Proportional Draggable Monitor Tiles
-                                    .children(layouts.iter().enumerate().map(|(mi, mon)| {
+                                    // Subtle architectural center crosshairs
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .top(gpui::relative(0.5))
+                                            .h(px(1.0))
+                                            .bg(hsla(grid_line)),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left(gpui::relative(0.5))
+                                            .w(px(1.0))
+                                            .bg(hsla(grid_line)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("disp-canvas-stage")
+                                            .relative()
+                                            .w(px(STAGE_W))
+                                            .max_w_full()
+                                            .h(px(STAGE_H))
+                                            .mx_auto()
+                                            // Vertical magnetic alignment guide
+                                            .when_some(self.monitor_guides.0, |d, gx| {
+                                                let sx = view_origin_x + gx as f32 * px_per_logical;
+                                                d.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top_0()
+                                                        .bottom_0()
+                                                        .left(px(sx))
+                                                        .w(px(1.0))
+                                                        .bg(hsla(t.accent.default.with_alpha(0.70))),
+                                                )
+                                            })
+                                            // Horizontal magnetic alignment guide
+                                            .when_some(self.monitor_guides.1, |d, gy| {
+                                                let sy = view_origin_y + gy as f32 * px_per_logical;
+                                                d.child(
+                                                    div()
+                                                        .absolute()
+                                                        .left_0()
+                                                        .right_0()
+                                                        .top(px(sy))
+                                                        .h(px(1.0))
+                                                        .bg(hsla(t.accent.default.with_alpha(0.70))),
+                                                )
+                                            })
+                                            // Proportional Draggable Monitor Tiles
+                                            .children(layouts.iter().enumerate().map(|(mi, mon)| {
                                         let (lw, lh) = monitor_logical_size(mon);
                                         let left = view_origin_x + mon.x as f32 * px_per_logical;
                                         let top = view_origin_y + mon.y as f32 * px_per_logical;
-                                        let mw = (lw as f32 * px_per_logical).max(76.0);
-                                        let mh = (lh as f32 * px_per_logical).max(52.0);
+                                        let mw = (lw as f32 * px_per_logical).max(88.0);
+                                        let mh = (lh as f32 * px_per_logical).max(58.0);
                                         let active = mi == sel_idx;
                                         let is_dragging = self
                                             .monitor_drag
@@ -1858,11 +1923,7 @@ impl SettingsView {
                                             .rounded(px(8.0))
                                             .overflow_hidden()
                                             .bg(hsla(if active {
-                                                t.accent.default.with_alpha(if is_dark {
-                                                    0.18
-                                                } else {
-                                                    0.14
-                                                })
+                                                tile_selected_bg
                                             } else {
                                                 tile_bg
                                             }))
@@ -1897,26 +1958,26 @@ impl SettingsView {
                                             .flex()
                                             .flex_col()
                                             .justify_between()
-                                            // Mini top-bar stripe on primary display (macOS cue)
+                                            // Subtle neutral top-bar cue ONLY on the Primary display (macOS pattern)
                                             .child(
                                                 div()
                                                     .w_full()
-                                                    .h(px(if is_primary { 5.0 } else { 2.0 }))
+                                                    .h(px(5.0))
                                                     .bg(hsla(if is_primary {
-                                                        t.accent.default.with_alpha(0.75)
+                                                        menubar_cue
                                                     } else {
                                                         ColorRgba::new(0.0, 0.0, 0.0, 0.0)
                                                     })),
                                             )
-                                            // Center Number Badge + Output Name
+                                            // Center Number Badge + Output Name + Compact Spec
                                             .child(
                                                 div()
                                                     .w_full()
-                                                    .px(px(6.0))
+                                                    .px(px(8.0))
                                                     .flex()
                                                     .flex_col()
                                                     .items_center()
-                                                    .gap(px(2.0))
+                                                    .gap(px(3.0))
                                                     .child(
                                                         div()
                                                             .flex()
@@ -1928,14 +1989,22 @@ impl SettingsView {
                                                                     .h(px(18.0))
                                                                     .rounded_full()
                                                                     .bg(hsla(if active {
-                                                                        t.accent.default
+                                                                        if is_dark {
+                                                                            ColorRgba::from_rgb8(240, 242, 247)
+                                                                        } else {
+                                                                            ColorRgba::from_rgb8(20, 22, 28)
+                                                                        }
                                                                     } else {
-                                                                        t.text.muted.with_alpha(0.35)
+                                                                        t.text.muted.with_alpha(0.28)
                                                                     }))
                                                                     .text_size(px(10.5))
                                                                     .font_weight(FontWeight::SEMIBOLD)
                                                                     .text_color(hsla(if active {
-                                                                        ColorRgba::from_rgb8(14, 15, 20)
+                                                                        if is_dark {
+                                                                            ColorRgba::from_rgb8(14, 15, 20)
+                                                                        } else {
+                                                                            ColorRgba::from_rgb8(255, 255, 255)
+                                                                        }
                                                                     } else {
                                                                         t.text.primary
                                                                     }))
@@ -1948,6 +2017,11 @@ impl SettingsView {
                                                                 div()
                                                                     .text_size(px(11.5))
                                                                     .font_weight(FontWeight::SEMIBOLD)
+                                                                    .text_color(hsla(if active {
+                                                                        t.text.primary
+                                                                    } else {
+                                                                        t.text.secondary
+                                                                    }))
                                                                     .truncate()
                                                                     .child(mon.name.clone()),
                                                             ),
@@ -1957,7 +2031,7 @@ impl SettingsView {
                                                             div()
                                                                 .font_family(t.font_mono.clone())
                                                                 .text_size(px(9.5))
-                                                                .text_color(hsla(t.text.secondary))
+                                                                .text_color(hsla(t.text.muted))
                                                                 .child(format!(
                                                                     "{}×{} · {:.2}×",
                                                                     mon.width, mon.height, mon.scale
@@ -1965,149 +2039,186 @@ impl SettingsView {
                                                         )
                                                     }),
                                             )
+                                            // Quiet bottom Primary pill (only on Main display)
                                             .child(
                                                 div()
                                                     .w_full()
+                                                    .h(px(18.0))
                                                     .pb(px(4.0))
                                                     .flex()
+                                                    .items_center()
                                                     .justify_center()
-                                                    .child(
-                                                        div()
-                                                            .font_family(t.font_mono.clone())
-                                                            .text_size(px(8.5))
-                                                            .text_color(hsla(t.text.muted))
-                                                            .child(format!("({}, {})", mon.x, mon.y)),
-                                                    ),
+                                                    .when(is_primary, |d| {
+                                                        d.child(
+                                                            div()
+                                                                .px(px(6.0))
+                                                                .py(px(1.0))
+                                                                .rounded(px(4.0))
+                                                                .bg(hsla(if is_dark {
+                                                                    ColorRgba::new(1.0, 1.0, 1.0, 0.08)
+                                                                } else {
+                                                                    ColorRgba::new(0.0, 0.0, 0.0, 0.07)
+                                                                }))
+                                                                .text_size(px(8.5))
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(hsla(t.text.secondary))
+                                                                .child("MAIN"),
+                                                        )
+                                                    }),
                                             )
                                     })),
+                                    ),
                             )
-                            // Quick 1-Click Desk Alignment Bar (for multi-monitor setups)
-                            .when(layouts.len() > 1, |d| {
-                                d.child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(6.0))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .child(
-                                                    Button::new("disp-align-b", "Align Bottoms")
-                                                        .variant(ButtonVariant::Secondary)
-                                                        .size(ButtonSize::Sm)
-                                                        .on_click(cx.listener(move |v, _, _, cx| {
-                                                            let mut list = layouts_align_b.clone();
-                                                            let max_h = list
-                                                                .iter()
-                                                                .map(|m| monitor_logical_size(m).1)
-                                                                .max()
-                                                                .unwrap_or(1080);
-                                                            let mut cursor_x = 0;
-                                                            for m in &mut list {
-                                                                let (lw, lh) = monitor_logical_size(m);
-                                                                m.x = cursor_x;
-                                                                m.y = max_h - lh;
-                                                                cursor_x += lw;
-                                                            }
-                                                            v.commit_monitor_layouts(list, 0, cx);
-                                                        })),
+                            // Compact Unified Alignment Strip + Selected Telemetry Readout
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.0))
+                                    .when(layouts.len() > 1, |d| {
+                                        d.child(
+                                            SegmentedControl::new("disp-align-seg")
+                                                .option(
+                                                    "Top",
+                                                    false,
+                                                    cx.listener(move |v, _, _, cx| {
+                                                        let mut list = layouts_align_t.clone();
+                                                        let mut cursor_x = 0;
+                                                        for m in &mut list {
+                                                            let (lw, _) = monitor_logical_size(m);
+                                                            m.x = cursor_x;
+                                                            m.y = 0;
+                                                            cursor_x += lw;
+                                                        }
+                                                        v.commit_monitor_layouts(list, sel_idx, cx);
+                                                    }),
                                                 )
-                                                .child(
-                                                    Button::new("disp-align-c", "Align Centers")
-                                                        .variant(ButtonVariant::Secondary)
-                                                        .size(ButtonSize::Sm)
-                                                        .on_click(cx.listener(move |v, _, _, cx| {
-                                                            let mut list = layouts_align_c.clone();
-                                                            let max_h = list
-                                                                .iter()
-                                                                .map(|m| monitor_logical_size(m).1)
-                                                                .max()
-                                                                .unwrap_or(1080);
-                                                            let mut cursor_x = 0;
-                                                            for m in &mut list {
-                                                                let (lw, lh) = monitor_logical_size(m);
-                                                                m.x = cursor_x;
-                                                                m.y = (max_h - lh) / 2;
-                                                                cursor_x += lw;
-                                                            }
-                                                            v.commit_monitor_layouts(list, 0, cx);
-                                                        })),
+                                                .option(
+                                                    "Center",
+                                                    false,
+                                                    cx.listener(move |v, _, _, cx| {
+                                                        let mut list = layouts_align_c.clone();
+                                                        let max_h = list
+                                                            .iter()
+                                                            .map(|m| monitor_logical_size(m).1)
+                                                            .max()
+                                                            .unwrap_or(1080);
+                                                        let mut cursor_x = 0;
+                                                        for m in &mut list {
+                                                            let (lw, lh) = monitor_logical_size(m);
+                                                            m.x = cursor_x;
+                                                            m.y = (max_h - lh) / 2;
+                                                            cursor_x += lw;
+                                                        }
+                                                        v.commit_monitor_layouts(list, sel_idx, cx);
+                                                    }),
                                                 )
-                                                .child(
-                                                    Button::new("disp-align-t", "Align Tops")
-                                                        .variant(ButtonVariant::Secondary)
-                                                        .size(ButtonSize::Sm)
-                                                        .on_click(cx.listener(move |v, _, _, cx| {
-                                                            let mut list = layouts_align_t.clone();
-                                                            let mut cursor_x = 0;
-                                                            for m in &mut list {
-                                                                let (lw, _) = monitor_logical_size(m);
-                                                                m.x = cursor_x;
-                                                                m.y = 0;
-                                                                cursor_x += lw;
-                                                            }
-                                                            v.commit_monitor_layouts(list, 0, cx);
-                                                        })),
+                                                .option(
+                                                    "Bottom",
+                                                    false,
+                                                    cx.listener(move |v, _, _, cx| {
+                                                        let mut list = layouts_align_b.clone();
+                                                        let max_h = list
+                                                            .iter()
+                                                            .map(|m| monitor_logical_size(m).1)
+                                                            .max()
+                                                            .unwrap_or(1080);
+                                                        let mut cursor_x = 0;
+                                                        for m in &mut list {
+                                                            let (lw, lh) = monitor_logical_size(m);
+                                                            m.x = cursor_x;
+                                                            m.y = max_h - lh;
+                                                            cursor_x += lw;
+                                                        }
+                                                        v.commit_monitor_layouts(list, sel_idx, cx);
+                                                    }),
                                                 )
-                                                .child(
-                                                    Button::new("disp-swap", "Swap Sides")
-                                                        .variant(ButtonVariant::Secondary)
-                                                        .size(ButtonSize::Sm)
-                                                        .on_click(cx.listener(move |v, _, _, cx| {
-                                                            let mut list = layouts_swap.clone();
-                                                            list.reverse();
-                                                            let max_h = list
-                                                                .iter()
-                                                                .map(|m| monitor_logical_size(m).1)
-                                                                .max()
-                                                                .unwrap_or(1080);
-                                                            let mut cursor_x = 0;
-                                                            for m in &mut list {
-                                                                let (lw, lh) = monitor_logical_size(m);
-                                                                m.x = cursor_x;
-                                                                m.y = (max_h - lh) / 2;
-                                                                cursor_x += lw;
-                                                            }
-                                                            v.commit_monitor_layouts(list, 0, cx);
-                                                        })),
+                                                .option(
+                                                    "Swap",
+                                                    false,
+                                                    cx.listener(move |v, _, _, cx| {
+                                                        let mut list = layouts_swap.clone();
+                                                        list.reverse();
+                                                        let max_h = list
+                                                            .iter()
+                                                            .map(|m| monitor_logical_size(m).1)
+                                                            .max()
+                                                            .unwrap_or(1080);
+                                                        let mut cursor_x = 0;
+                                                        for m in &mut list {
+                                                            let (lw, lh) = monitor_logical_size(m);
+                                                            m.x = cursor_x;
+                                                            m.y = (max_h - lh) / 2;
+                                                            cursor_x += lw;
+                                                        }
+                                                        v.commit_monitor_layouts(list, 0, cx);
+                                                    }),
                                                 )
-                                                .child(
-                                                    Button::new("disp-stack", "Stack Vertical")
-                                                        .variant(ButtonVariant::Secondary)
-                                                        .size(ButtonSize::Sm)
-                                                        .on_click(cx.listener(move |v, _, _, cx| {
-                                                            let mut list = layouts_stack.clone();
-                                                            let max_w = list
-                                                                .iter()
-                                                                .map(|m| monitor_logical_size(m).0)
-                                                                .max()
-                                                                .unwrap_or(1920);
-                                                            let mut cursor_y = 0;
-                                                            for m in &mut list {
-                                                                let (lw, lh) = monitor_logical_size(m);
-                                                                m.x = (max_w - lw) / 2;
-                                                                m.y = cursor_y;
-                                                                cursor_y += lh;
-                                                            }
-                                                            v.commit_monitor_layouts(list, 0, cx);
-                                                        })),
+                                                .option(
+                                                    "Stack",
+                                                    false,
+                                                    cx.listener(move |v, _, _, cx| {
+                                                        let mut list = layouts_stack.clone();
+                                                        let max_w = list
+                                                            .iter()
+                                                            .map(|m| monitor_logical_size(m).0)
+                                                            .max()
+                                                            .unwrap_or(1920);
+                                                        let mut cursor_y = 0;
+                                                        for m in &mut list {
+                                                            let (lw, lh) = monitor_logical_size(m);
+                                                            m.x = (max_w - lw) / 2;
+                                                            m.y = cursor_y;
+                                                            cursor_y += lh;
+                                                        }
+                                                        v.commit_monitor_layouts(list, sel_idx, cx);
+                                                    }),
                                                 ),
-                                        ),
-                                )
-                            }),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .font_family(t.font_mono.clone())
+                                            .text_size(px(11.0))
+                                            .text_color(hsla(t.text.muted))
+                                            .child(format!(
+                                                "{} · ({}, {}) · {}×{} logical",
+                                                sel_mon.name, sel_mon.x, sel_mon.y, sel_lw, sel_lh
+                                            )),
+                                    ),
+                            ),
                     )
-                    // 2. Selected Display Controls (Resolution, Refresh Rate, HiDPI Scale, Rotation)
+                    // 2. Selected Display Controls (Primary, Scale, Resolution, Refresh Rate, Rotation)
                     .child(
                         SettingsGroup::titled(format!(
-                            "Display {} · {} ({sel_lw}×{sel_lh} logical)",
+                            "Display {} · {}{}",
                             sel_idx + 1,
-                            sel_mon.name
+                            sel_mon.name,
+                            if sel_is_primary { " · Primary" } else { "" }
+                        ))
+                        .row(SettingRow::with_desc(
+                            "Primary Display",
+                            "Lock screen (DalyLock) and login prompt appear only on this monitor",
+                            if sel_is_primary {
+                                Badge::new("Primary", BadgeTone::Accent).into_any_element()
+                            } else {
+                                Button::new("disp-set-primary", "Set as Primary")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ButtonSize::Sm)
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        v.snapshot.config.display.preferred_monitor =
+                                            Some(sel_name_for_primary.clone());
+                                        v.status_note = Some(format!(
+                                            "{} set as Primary (DalyLock synced)",
+                                            sel_name_for_primary
+                                        ));
+                                        v.commit_config(cx);
+                                    }))
+                                    .into_any_element()
+                            },
                         ))
                         .row(SettingRow::with_desc(
                             "Scale (HiDPI)",
@@ -3768,12 +3879,30 @@ impl Render for SettingsView {
             34.0
         };
 
-        let sidebar_bg = flat_footer_bg(is_dark).with_alpha(1.0);
-        let canvas_bg = flat_surface_bg(is_dark).with_alpha(1.0);
+        let sidebar_bg = if is_dark {
+            ColorRgba::from_rgb8(14, 15, 20)
+        } else {
+            ColorRgba::from_rgb8(242, 244, 248)
+        };
+        let sidebar_border = if is_dark {
+            ColorRgba::new(1.0, 1.0, 1.0, 0.055)
+        } else {
+            ColorRgba::new(0.0, 0.0, 0.0, 0.07)
+        };
+        let canvas_bg = if is_dark {
+            ColorRgba::from_rgb8(17, 19, 24)
+        } else {
+            ColorRgba::from_rgb8(248, 249, 252)
+        };
         let active_nav_bg = if is_dark {
+            ColorRgba::from_rgb8(27, 30, 39)
+        } else {
+            ColorRgba::from_rgb8(230, 234, 242)
+        };
+        let active_nav_rim = if is_dark {
             ColorRgba::new(1.0, 1.0, 1.0, 0.085)
         } else {
-            ColorRgba::new(0.0, 0.0, 0.0, 0.065)
+            ColorRgba::new(0.0, 0.0, 0.0, 0.08)
         };
         let hover = t.hover_bg();
 
@@ -3816,6 +3945,8 @@ impl Render for SettingsView {
                     .gap(px(9.0))
                     .when(active, |d| {
                         d.bg(hsla(active_nav_bg))
+                            .border_1()
+                            .border_color(hsla(active_nav_rim))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(t.text.primary))
                     })
@@ -3888,6 +4019,8 @@ impl Render for SettingsView {
                     .flex_shrink_0()
                     .h_full()
                     .bg(hsla(sidebar_bg))
+                    .border_r_1()
+                    .border_color(hsla(sidebar_border))
                     .when(client_rounded && inner_radius > 0.0, |d| {
                         d.rounded_l(px(inner_radius))
                     })
@@ -3966,11 +4099,11 @@ impl Render for SettingsView {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(680.0))
+                            .max_w(px(760.0))
                             .mx_auto()
                             .flex()
                             .flex_col()
-                            .gap(px(18.0))
+                            .gap(px(20.0))
                             .child(
                                 div()
                                     .flex()

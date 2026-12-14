@@ -43,9 +43,6 @@ pub struct CoreState {
 impl CoreState {
     pub fn new(store: ConfigStore) -> anyhow::Result<Self> {
         let config = store.load_or_create()?;
-        if config.window_management.auto_sync_hyprland {
-            let _ = HyprlandConfigGenerator::write_all(&store.generated_hypr_dir(), &config);
-        }
         let compositor = HyprlandIpcBackend::from_env();
         let mut state = Self {
             store,
@@ -62,6 +59,44 @@ impl CoreState {
             video_paused_for_fs: false,
         };
         state.refresh_snapshot();
+
+        // Automatically resolve the primary monitor (for primary-only DalyLock / login UI)
+        // when no preferred monitor is configured yet or the saved monitor is unplugged.
+        if !state.snapshot.monitors.is_empty() {
+            let saved_still_present = state
+                .config
+                .display
+                .preferred_monitor
+                .as_deref()
+                .is_some_and(|saved| state.snapshot.monitors.iter().any(|m| m.name == saved));
+            if !saved_still_present {
+                let best = state
+                    .snapshot
+                    .monitors
+                    .iter()
+                    .find(|m| m.focused)
+                    .or_else(|| {
+                        state
+                            .snapshot
+                            .monitors
+                            .iter()
+                            .max_by_key(|m| (m.width as u64) * (m.height as u64))
+                    })
+                    .or_else(|| state.snapshot.monitors.first());
+                if let Some(primary) = best {
+                    state.config.display.preferred_monitor = Some(primary.name.clone());
+                    let _ = state.store.save(&state.config);
+                    state.snapshot.config = state.config.clone();
+                }
+            }
+        }
+
+        if state.config.window_management.auto_sync_hyprland {
+            let _ = HyprlandConfigGenerator::write_all(
+                &state.store.generated_hypr_dir(),
+                &state.config,
+            );
+        }
         Ok(state)
     }
 

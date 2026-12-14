@@ -721,278 +721,119 @@ pub struct KeybindsConfig {
 }
 
 impl KeybindsConfig {
-    /// Standard DalyShell + Vim HJKL tiling bindings.
+    /// Ergonomic 2-monitor DalyShell + Dual Arrows & Vim HJKL tiling bindings.
     pub fn default_entries() -> Vec<KeybindEntry> {
+        let kb = |id: &str, mods: &[&str], key: &str, action: KeybindAction, desc: &str| {
+            KeybindEntry {
+                id: id.into(),
+                modifiers: mods.iter().map(|s| (*s).to_string()).collect(),
+                key: key.into(),
+                action,
+                description: desc.into(),
+                enabled: true,
+            }
+        };
+        let surf = |s: &str| KeybindAction::DalyShellSurface { surface: s.into() };
+        let cmd = |c: &str| KeybindAction::ShellCommand { command: c.into() };
+        let hypr = |d: &str, a: &str| KeybindAction::HyprDispatcher {
+            dispatcher: d.into(),
+            args: a.into(),
+        };
+
         vec![
-            KeybindEntry {
-                id: "launcher.toggle".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "Space".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "launcher".into(),
-                },
-                description: "Toggle DalyLauncher".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "overview.toggle".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "Tab".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "overview".into(),
-                },
-                description: "Toggle DalyOverview".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "control.toggle".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "C".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "control".into(),
-                },
-                description: "Toggle Quick Settings".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "notify.toggle".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "N".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "notify".into(),
-                },
-                description: "Toggle Notification Center".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "power.toggle".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "Escape".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "power".into(),
-                },
-                description: "Toggle Power & Session Menu".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "clip.toggle".into(),
-                modifiers: vec!["SUPER".into(), "SHIFT".into()],
-                key: "V".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "clip".into(),
-                },
-                description: "Toggle Clipboard History".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "shot.toggle".into(),
-                modifiers: vec!["SUPER".into(), "SHIFT".into()],
-                key: "S".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "shot".into(),
-                },
-                description: "Toggle Screenshot & Record HUD".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "color.toggle".into(),
-                modifiers: vec!["SUPER".into(), "SHIFT".into()],
-                key: "C".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "color".into(),
-                },
-                description: "Toggle Color Picker".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "app.paper".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "W".into(),
-                action: KeybindAction::DalyShellSurface {
-                    surface: "paper".into(),
-                },
-                description: "Toggle DalyPaper Wallpaper Dock".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "app.monitor".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "M".into(),
-                action: KeybindAction::ShellCommand {
-                    command: "daly-mon".into(),
-                },
-                description: "Open DalyMon System Monitor".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "app.pkg".into(),
-                modifiers: vec!["SUPER".into(), "SHIFT".into()],
-                key: "P".into(),
-                action: KeybindAction::ShellCommand {
-                    command: "daly-pkg".into(),
-                },
-                description: "Open DalyPkg Package Manager".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "wm.scratchpad.toggle".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "grave".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "togglespecialworkspace".into(),
-                    args: "scratchpad".into(),
-                },
-                description: "Toggle Scratchpad Overlay".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "wm.scratchpad.move".into(),
-                modifiers: vec!["SUPER".into(), "SHIFT".into()],
-                key: "grave".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "movetoworkspace".into(),
-                    args: "special:scratchpad".into(),
-                },
-                description: "Send Window to Scratchpad".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "app.terminal".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "Return".into(),
-                action: KeybindAction::ShellCommand {
-                    command: "alacritty".into(),
-                },
-                description: "Launch Terminal".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "app.settings".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "comma".into(),
-                action: KeybindAction::ShellCommand {
-                    command: "daly-settings".into(),
-                },
-                description: "Open DalySettings".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.focus_left".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "H".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "movefocus".into(),
-                    args: "l".into(),
-                },
-                description: "Focus window left".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.focus_down".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "J".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "movefocus".into(),
-                    args: "d".into(),
-                },
-                description: "Focus window down".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.focus_up".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "K".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "movefocus".into(),
-                    args: "u".into(),
-                },
-                description: "Focus window up".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.focus_right".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "L".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "movefocus".into(),
-                    args: "r".into(),
-                },
-                description: "Focus window right".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.move_left".into(),
-                modifiers: vec!["SUPER".into(), "SHIFT".into()],
-                key: "H".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "movewindow".into(),
-                    args: "l".into(),
-                },
-                description: "Move window left".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.move_right".into(),
-                modifiers: vec!["SUPER".into(), "SHIFT".into()],
-                key: "L".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "movewindow".into(),
-                    args: "r".into(),
-                },
-                description: "Move window right".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.fullscreen".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "F".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "fullscreen".into(),
-                    args: "0".into(),
-                },
-                description: "Toggle fullscreen".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.toggle_floating".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "V".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "togglefloating".into(),
-                    args: "".into(),
-                },
-                description: "Toggle floating state for active window".into(),
-                enabled: true,
-            },
-            KeybindEntry {
-                id: "window.close".into(),
-                modifiers: vec!["SUPER".into()],
-                key: "Q".into(),
-                action: KeybindAction::HyprDispatcher {
-                    dispatcher: "killactive".into(),
-                    args: "".into(),
-                },
-                description: "Close active window".into(),
-                enabled: true,
-            },
+            // --- Core DalyShell Overlays & Apps ---
+            kb("launcher.toggle", &["SUPER"], "Space", surf("launcher"), "Toggle DalyLauncher"),
+            kb("app.terminal", &["SUPER"], "Return", cmd("kitty"), "Launch Terminal (Kitty)"),
+            kb("app.files", &["SUPER"], "E", cmd("nautilus"), "Open File Manager"),
+            kb("overview.toggle", &["SUPER"], "Tab", surf("overview"), "Toggle DalyOverview"),
+            kb("control.toggle", &["SUPER"], "C", surf("control"), "Toggle Quick Settings"),
+            kb("notify.toggle", &["SUPER"], "N", surf("notify"), "Toggle Notification Center"),
+            kb("app.paper", &["SUPER"], "W", surf("paper"), "Toggle DalyPaper Wallpaper Dock"),
+            kb("app.monitor", &["SUPER"], "M", cmd("daly-mon"), "Open DalyMon System Monitor"),
+            kb("app.pkg", &["SUPER", "SHIFT"], "P", cmd("daly-pkg"), "Open DalyPkg App Store"),
+            kb("app.settings", &["SUPER"], "comma", cmd("daly-settings"), "Open DalySettings"),
+            kb("power.toggle", &["SUPER"], "Escape", surf("power"), "Toggle Power & Session Menu"),
+            kb("session.lock", &["CTRL", "ALT"], "L", cmd("hyprlock"), "Lock Screen (DalyLock)"),
+            kb("shot.toggle", &["SUPER", "SHIFT"], "S", surf("shot"), "Screenshot & Screen Record HUD"),
+            kb("clip.toggle", &["SUPER", "SHIFT"], "V", surf("clip"), "Toggle Clipboard History"),
+            kb("color.toggle", &["SUPER", "SHIFT"], "C", surf("color"), "Toggle Color Picker"),
+            // --- Scratchpad ---
+            kb("wm.scratchpad.toggle", &["SUPER"], "grave", hypr("togglespecialworkspace", "scratchpad"), "Toggle Scratchpad Overlay"),
+            kb("wm.scratchpad.move", &["SUPER", "SHIFT"], "grave", hypr("movetoworkspace", "special:scratchpad"), "Send Window to Scratchpad"),
+            // --- Window Focus (Arrows + Vim HJKL — crosses monitors automatically) ---
+            kb("window.focus_left", &["SUPER"], "Left", hypr("movefocus", "l"), "Focus window / monitor left"),
+            kb("window.focus_down", &["SUPER"], "Down", hypr("movefocus", "d"), "Focus window / monitor down"),
+            kb("window.focus_up", &["SUPER"], "Up", hypr("movefocus", "u"), "Focus window / monitor up"),
+            kb("window.focus_right", &["SUPER"], "Right", hypr("movefocus", "r"), "Focus window / monitor right"),
+            kb("window.focus_left_vim", &["SUPER"], "H", hypr("movefocus", "l"), "Focus window left (Vim)"),
+            kb("window.focus_down_vim", &["SUPER"], "J", hypr("movefocus", "d"), "Focus window down (Vim)"),
+            kb("window.focus_up_vim", &["SUPER"], "K", hypr("movefocus", "u"), "Focus window up (Vim)"),
+            kb("window.focus_right_vim", &["SUPER"], "L", hypr("movefocus", "r"), "Focus window right (Vim)"),
+            kb("window.cycle_next", &["ALT"], "Tab", hypr("cyclenext", ""), "Cycle to next window"),
+            // --- Move Window (Tile & Cross-Monitor Move) ---
+            kb("window.move_left", &["SUPER", "SHIFT"], "Left", hypr("movewindow", "l"), "Move window left / to left monitor"),
+            kb("window.move_down", &["SUPER", "SHIFT"], "Down", hypr("movewindow", "d"), "Move window down"),
+            kb("window.move_up", &["SUPER", "SHIFT"], "Up", hypr("movewindow", "u"), "Move window up"),
+            kb("window.move_right", &["SUPER", "SHIFT"], "Right", hypr("movewindow", "r"), "Move window right / to right monitor"),
+            kb("window.move_left_vim", &["SUPER", "SHIFT"], "H", hypr("movewindow", "l"), "Move window left (Vim)"),
+            kb("window.move_down_vim", &["SUPER", "SHIFT"], "J", hypr("movewindow", "d"), "Move window down (Vim)"),
+            kb("window.move_up_vim", &["SUPER", "SHIFT"], "K", hypr("movewindow", "u"), "Move window up (Vim)"),
+            kb("window.move_right_vim", &["SUPER", "SHIFT"], "L", hypr("movewindow", "r"), "Move window right (Vim)"),
+            // --- Swap Windows (Keep Layout Structure Intact) ---
+            kb("window.swap_left", &["SUPER", "ALT"], "Left", hypr("swapwindow", "l"), "Swap window left"),
+            kb("window.swap_down", &["SUPER", "ALT"], "Down", hypr("swapwindow", "d"), "Swap window down"),
+            kb("window.swap_up", &["SUPER", "ALT"], "Up", hypr("swapwindow", "u"), "Swap window up"),
+            kb("window.swap_right", &["SUPER", "ALT"], "Right", hypr("swapwindow", "r"), "Swap window right"),
+            kb("window.swap_left_vim", &["SUPER", "ALT"], "H", hypr("swapwindow", "l"), "Swap window left (Vim)"),
+            kb("window.swap_down_vim", &["SUPER", "ALT"], "J", hypr("swapwindow", "d"), "Swap window down (Vim)"),
+            kb("window.swap_up_vim", &["SUPER", "ALT"], "K", hypr("swapwindow", "u"), "Swap window up (Vim)"),
+            kb("window.swap_right_vim", &["SUPER", "ALT"], "L", hypr("swapwindow", "r"), "Swap window right (Vim)"),
+            // --- Resize Active Window (Hold to Repeat) ---
+            kb("window.resize_left", &["SUPER", "CTRL"], "Left", hypr("resizeactive", "-40 0"), "Shrink window width"),
+            kb("window.resize_right", &["SUPER", "CTRL"], "Right", hypr("resizeactive", "40 0"), "Grow window width"),
+            kb("window.resize_up", &["SUPER", "CTRL"], "Up", hypr("resizeactive", "0 -40"), "Shrink window height"),
+            kb("window.resize_down", &["SUPER", "CTRL"], "Down", hypr("resizeactive", "0 40"), "Grow window height"),
+            kb("window.resize_left_vim", &["SUPER", "CTRL"], "H", hypr("resizeactive", "-40 0"), "Shrink window width (Vim)"),
+            kb("window.resize_right_vim", &["SUPER", "CTRL"], "L", hypr("resizeactive", "40 0"), "Grow window width (Vim)"),
+            kb("window.resize_up_vim", &["SUPER", "CTRL"], "K", hypr("resizeactive", "0 -40"), "Shrink window height (Vim)"),
+            kb("window.resize_down_vim", &["SUPER", "CTRL"], "J", hypr("resizeactive", "0 40"), "Grow window height (Vim)"),
+            // --- Multi-Monitor & Per-Monitor Workspace Controls ---
+            kb("monitor.focus_next", &["SUPER"], "period", hypr("focusmonitor", "+1"), "Focus next monitor"),
+            kb("monitor.move_window_next", &["SUPER", "SHIFT"], "period", hypr("movewindow", "mon:+1"), "Move active window to next monitor"),
+            kb("monitor.swap_workspaces", &["SUPER", "ALT"], "M", hypr("swapactiveworkspaces", "current +1"), "Swap active workspaces between monitors"),
+            kb("monitor.move_ws_left", &["SUPER", "CTRL", "SHIFT"], "Left", hypr("movecurrentworkspacetomonitor", "l"), "Move current workspace to left monitor"),
+            kb("monitor.move_ws_right", &["SUPER", "CTRL", "SHIFT"], "Right", hypr("movecurrentworkspacetomonitor", "r"), "Move current workspace to right monitor"),
+            kb("workspace.prev_monitor", &["SUPER"], "bracketleft", hypr("workspace", "m-1"), "Previous workspace on active monitor"),
+            kb("workspace.next_monitor", &["SUPER"], "bracketright", hypr("workspace", "m+1"), "Next workspace on active monitor"),
+            // --- Window State & Layout ---
+            kb("window.close", &["SUPER"], "Q", hypr("killactive", ""), "Close active window"),
+            kb("window.fullscreen", &["SUPER"], "F", hypr("fullscreen", "0"), "Toggle true fullscreen"),
+            kb("window.maximize", &["SUPER", "SHIFT"], "F", hypr("fullscreen", "1"), "Toggle maximize (keep DalyBar)"),
+            kb("window.toggle_floating", &["SUPER"], "V", hypr("togglefloating", ""), "Toggle floating state"),
+            kb("window.pin", &["SUPER"], "P", hypr("pin", ""), "Pin floating window across all workspaces"),
+            kb("window.toggle_split", &["SUPER"], "S", hypr("layoutmsg", "togglesplit"), "Toggle split orientation (Dwindle)"),
+            kb("window.center", &["SUPER", "ALT"], "C", hypr("centerwindow", ""), "Center floating window"),
         ]
     }
 
-    /// Arrow-key friendly profile for laptops and one-handed navigation.
+    /// Clean arrow-only profile for compact laptops (keeps H/J/K/L free for custom shortcuts).
     pub fn laptop_entries() -> Vec<KeybindEntry> {
-        let mut entries = Self::default_entries();
-        for entry in &mut entries {
-            match entry.id.as_str() {
-                "window.focus_left" => entry.key = "Left".into(),
-                "window.focus_down" => entry.key = "Down".into(),
-                "window.focus_up" => entry.key = "Up".into(),
-                "window.focus_right" => entry.key = "Right".into(),
-                "window.move_left" => entry.key = "Left".into(),
-                "window.move_right" => entry.key = "Right".into(),
-                _ => {}
-            }
-        }
-        entries
+        Self::default_entries()
+            .into_iter()
+            .filter(|e| !e.id.ends_with("_vim"))
+            .collect()
+    }
+
+    /// Restore the active profile back to the latest built-in defaults while preserving custom profiles.
+    pub fn reset_active_profile_to_defaults(&mut self) {
+        self.ensure_profiles();
+        let fresh = if self.active_profile.eq_ignore_ascii_case("Laptop") {
+            Self::laptop_entries()
+        } else {
+            Self::default_entries()
+        };
+        self.entries = fresh;
+        self.sync_active_profile();
     }
 
     /// Ensure at least one profile exists and mirrors `entries` for legacy configs.
@@ -1494,5 +1335,30 @@ mod tests {
         assert!(restored.wallpaper.day_night_enabled);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn default_and_laptop_keybinds_have_zero_conflicts() {
+        for (profile, entries) in [
+            ("Default", KeybindsConfig::default_entries()),
+            ("Laptop", KeybindsConfig::laptop_entries()),
+        ] {
+            let mut seen = std::collections::HashMap::<String, String>::new();
+            for entry in entries {
+                let mut mods: Vec<String> = entry
+                    .modifiers
+                    .iter()
+                    .map(|m| m.trim().to_ascii_uppercase())
+                    .collect();
+                mods.sort();
+                let chord = format!("{}+{}", mods.join("+"), entry.key.trim().to_ascii_lowercase());
+                if let Some(prev) = seen.insert(chord.clone(), entry.id.clone()) {
+                    panic!(
+                        "conflict in {profile} keybinds: chord '{chord}' used by both '{prev}' and '{}'",
+                        entry.id
+                    );
+                }
+            }
+        }
     }
 }

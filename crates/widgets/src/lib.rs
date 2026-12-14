@@ -82,11 +82,11 @@ pub fn needs_client_window_rounding() -> bool {
 /// Rounded focus border color for desktop app windows when client-side rounding is active.
 pub fn app_window_border_color(is_active: bool, t: &ThemeTokens) -> ColorRgba {
     if is_active {
-        t.accent.default
+        t.accent.default.with_alpha(0.76)
     } else if t.mode == daly_config::ThemeMode::Dark {
-        ColorRgba::from_rgb8(42, 46, 58)
+        ColorRgba::new(1.0, 1.0, 1.0, 0.08)
     } else {
-        ColorRgba::from_rgb8(210, 214, 224)
+        ColorRgba::new(0.0, 0.0, 0.0, 0.10)
     }
 }
 
@@ -456,10 +456,34 @@ impl RenderOnce for SettingsGroup {
         let t = theme(cx);
         let is_dark = t.mode == daly_config::ThemeMode::Dark;
         let group_bg = if is_dark {
-            ColorRgba::new(1.0, 1.0, 1.0, 0.036)
+            ColorRgba::from_rgb8(22, 24, 31)
         } else {
-            ColorRgba::new(0.0, 0.0, 0.0, 0.032)
+            ColorRgba::from_rgb8(255, 255, 255)
         };
+        let group_border = if is_dark {
+            ColorRgba::new(1.0, 1.0, 1.0, 0.062)
+        } else {
+            ColorRgba::new(0.0, 0.0, 0.0, 0.075)
+        };
+        let row_hairline = if is_dark {
+            ColorRgba::new(1.0, 1.0, 1.0, 0.045)
+        } else {
+            ColorRgba::new(0.0, 0.0, 0.0, 0.055)
+        };
+
+        let mut interleaved = Vec::with_capacity(self.children.len() * 2);
+        for (idx, child) in self.children.into_iter().enumerate() {
+            if idx > 0 {
+                interleaved.push(
+                    div()
+                        .mx(px(16.0))
+                        .h(px(1.0))
+                        .bg(hsla(row_hairline))
+                        .into_any_element(),
+                );
+            }
+            interleaved.push(child);
+        }
 
         div()
             .w_full()
@@ -467,18 +491,19 @@ impl RenderOnce for SettingsGroup {
             .flex_col()
             .gap(px(8.0))
             .when_some(self.title, |d, title| {
-                d.child(div().px(px(2.0)).child(SectionHeader::new(title)))
+                d.child(div().px(px(4.0)).child(SectionHeader::new(title)))
             })
             .child(
                 div()
                     .w_full()
-                    .rounded(px(t.radii.md))
+                    .rounded(px(12.0))
                     .bg(hsla(group_bg))
+                    .border_1()
+                    .border_color(hsla(group_border))
                     .py(px(4.0))
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
-                    .children(self.children),
+                    .children(interleaved),
             )
     }
 }
@@ -502,22 +527,30 @@ impl RenderOnce for Kbd {
         let t = theme(cx);
         let is_dark = t.mode == daly_config::ThemeMode::Dark;
         let bg = if is_dark {
-            ColorRgba::new(1.0, 1.0, 1.0, 0.075)
+            ColorRgba::from_rgb8(28, 31, 40)
         } else {
-            ColorRgba::new(0.0, 0.0, 0.0, 0.06)
+            ColorRgba::from_rgb8(241, 243, 247)
+        };
+        let rim = if is_dark {
+            ColorRgba::new(1.0, 1.0, 1.0, 0.095)
+        } else {
+            ColorRgba::new(0.0, 0.0, 0.0, 0.11)
         };
         div()
-            .h(px(20.0))
-            .min_w(px(20.0))
-            .px(px(6.0))
-            .rounded(px(t.radii.xs))
+            .h(px(21.0))
+            .min_w(px(21.0))
+            .px(px(6.5))
+            .rounded(px(5.0))
             .bg(hsla(bg))
+            .border_1()
+            .border_color(hsla(rim))
             .flex()
             .items_center()
             .justify_center()
+            .font_family(t.font_mono.clone())
             .text_size(px(10.5))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(hsla(t.text.secondary))
+            .text_color(hsla(t.text.primary.with_alpha(0.88)))
             .child(self.label)
     }
 }
@@ -684,50 +717,59 @@ impl RenderOnce for Button {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = theme(cx);
         let is_dark = t.mode == daly_config::ThemeMode::Dark;
-        let (bg, hover_bg, fg) = match self.variant {
+        let (bg, hover_bg, fg, rim) = match self.variant {
             ButtonVariant::Primary => {
                 if is_dark {
                     (
-                        ColorRgba::from_rgb8(236, 238, 244),
+                        ColorRgba::from_rgb8(240, 242, 247),
                         ColorRgba::from_rgb8(255, 255, 255),
-                        ColorRgba::from_rgb8(18, 20, 26),
+                        ColorRgba::from_rgb8(16, 18, 24),
+                        None,
                     )
                 } else {
                     (
                         ColorRgba::from_rgb8(20, 22, 28),
                         ColorRgba::from_rgb8(36, 39, 48),
                         ColorRgba::from_rgb8(248, 250, 254),
+                        None,
                     )
                 }
             }
             ButtonVariant::Secondary => {
+                let border = if is_dark {
+                    Some(ColorRgba::new(1.0, 1.0, 1.0, if self.active { 0.14 } else { 0.085 }))
+                } else {
+                    Some(ColorRgba::new(0.0, 0.0, 0.0, if self.active { 0.15 } else { 0.095 }))
+                };
                 if self.active {
                     (
                         if is_dark {
-                            ColorRgba::new(1.0, 1.0, 1.0, 0.13)
+                            ColorRgba::from_rgb8(38, 42, 54)
                         } else {
-                            ColorRgba::new(0.0, 0.0, 0.0, 0.10)
+                            ColorRgba::from_rgb8(228, 232, 240)
                         },
                         if is_dark {
-                            ColorRgba::new(1.0, 1.0, 1.0, 0.16)
+                            ColorRgba::from_rgb8(46, 50, 64)
                         } else {
-                            ColorRgba::new(0.0, 0.0, 0.0, 0.12)
+                            ColorRgba::from_rgb8(220, 225, 235)
                         },
                         t.text.primary,
+                        border,
                     )
                 } else {
                     (
                         if is_dark {
-                            ColorRgba::new(1.0, 1.0, 1.0, 0.065)
+                            ColorRgba::from_rgb8(28, 31, 40)
                         } else {
-                            ColorRgba::new(0.0, 0.0, 0.0, 0.055)
+                            ColorRgba::from_rgb8(243, 245, 249)
                         },
                         if is_dark {
-                            ColorRgba::new(1.0, 1.0, 1.0, 0.10)
+                            ColorRgba::from_rgb8(36, 40, 52)
                         } else {
-                            ColorRgba::new(0.0, 0.0, 0.0, 0.085)
+                            ColorRgba::from_rgb8(234, 238, 245)
                         },
                         t.text.primary,
+                        border,
                     )
                 }
             }
@@ -739,25 +781,28 @@ impl RenderOnce for Button {
                 } else {
                     t.text.secondary
                 },
+                None,
             ),
             ButtonVariant::Danger => (
                 t.status.danger.with_alpha(0.14),
                 t.status.danger.with_alpha(0.22),
                 t.status.danger,
+                Some(t.status.danger.with_alpha(0.22)),
             ),
         };
 
         let (px_h, px_v, font_sz, icon_sz) = match self.size {
-            ButtonSize::Sm => (10.0, 5.0, 12.0, 13.0),
-            ButtonSize::Md => (12.0, 6.5, 12.5, 14.0),
+            ButtonSize::Sm => (10.5, 5.0, 12.0, 13.0),
+            ButtonSize::Md => (12.5, 6.5, 12.5, 14.0),
         };
 
         let mut el = div()
             .id(self.id)
             .px(px(px_h))
             .py(px(px_v))
-            .rounded(px(t.radii.sm))
+            .rounded(px(7.0))
             .bg(hsla(bg))
+            .when_some(rim, |d, r| d.border_1().border_color(hsla(r)))
             .text_size(px(font_sz))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(fg))
@@ -810,21 +855,33 @@ impl RenderOnce for SegmentedControl {
         let t = theme(cx);
         let is_dark = t.mode == daly_config::ThemeMode::Dark;
         let track_bg = if is_dark {
-            ColorRgba::new(1.0, 1.0, 1.0, 0.045)
+            ColorRgba::from_rgb8(14, 16, 21)
         } else {
-            ColorRgba::new(0.0, 0.0, 0.0, 0.045)
+            ColorRgba::from_rgb8(236, 239, 245)
+        };
+        let track_rim = if is_dark {
+            ColorRgba::new(1.0, 1.0, 1.0, 0.055)
+        } else {
+            ColorRgba::new(0.0, 0.0, 0.0, 0.065)
         };
         let active_bg = if is_dark {
-            ColorRgba::new(1.0, 1.0, 1.0, 0.125)
+            ColorRgba::from_rgb8(36, 40, 52)
         } else {
-            ColorRgba::new(0.0, 0.0, 0.0, 0.095)
+            ColorRgba::from_rgb8(255, 255, 255)
+        };
+        let active_rim = if is_dark {
+            ColorRgba::new(1.0, 1.0, 1.0, 0.11)
+        } else {
+            ColorRgba::new(0.0, 0.0, 0.0, 0.10)
         };
         let hover = t.hover_bg();
         let prefix = self.id_prefix;
         div()
             .p(px(3.0))
-            .rounded(px(t.radii.sm + 2.0))
+            .rounded(px(8.0))
             .bg(hsla(track_bg))
+            .border_1()
+            .border_color(hsla(track_rim))
             .flex()
             .items_center()
             .gap(px(2.0))
@@ -838,9 +895,11 @@ impl RenderOnce for SegmentedControl {
                             .id(id)
                             .px(px(10.0))
                             .py(px(4.5))
-                            .rounded(px(t.radii.sm))
+                            .rounded(px(6.0))
                             .when(active, |d| {
                                 d.bg(hsla(active_bg))
+                                    .border_1()
+                                    .border_color(hsla(active_rim))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(hsla(t.text.primary))
                             })

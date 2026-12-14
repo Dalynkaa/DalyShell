@@ -161,9 +161,11 @@ impl HyprGroup {
             "movefocus" | "movewindow" | "swapwindow" => Self::FocusMove,
             "workspace" | "movetoworkspace" | "movetoworkspacesilent"
             | "togglespecialworkspace" => Self::Workspaces,
-            "resizeactive" | "layoutmsg" | "focusmonitor" | "movecurrentworkspacetomonitor" => {
-                Self::ResizeLayout
-            }
+            "resizeactive"
+            | "layoutmsg"
+            | "focusmonitor"
+            | "movecurrentworkspacetomonitor"
+            | "swapactiveworkspaces" => Self::ResizeLayout,
             _ => Self::Custom,
         }
     }
@@ -1625,49 +1627,17 @@ impl KeysView {
                             }
                             HyprGroup::ResizeLayout => {
                                 let actions = [
-                                    ("Wider (+60px)", "resizeactive", "60 0", "Make window wider"),
-                                    (
-                                        "Narrower (-60px)",
-                                        "resizeactive",
-                                        "-60 0",
-                                        "Make window narrower",
-                                    ),
-                                    (
-                                        "Taller (+60px)",
-                                        "resizeactive",
-                                        "0 60",
-                                        "Make window taller",
-                                    ),
-                                    (
-                                        "Shorter (-60px)",
-                                        "resizeactive",
-                                        "0 -60",
-                                        "Make window shorter",
-                                    ),
-                                    (
-                                        "Swap Master",
-                                        "layoutmsg",
-                                        "swapwithmaster",
-                                        "Swap with master window",
-                                    ),
-                                    (
-                                        "Monitor ←",
-                                        "focusmonitor",
-                                        "l",
-                                        "Focus left monitor",
-                                    ),
-                                    (
-                                        "Monitor →",
-                                        "focusmonitor",
-                                        "r",
-                                        "Focus right monitor",
-                                    ),
-                                    (
-                                        "WS to Monitor →",
-                                        "movecurrentworkspacetomonitor",
-                                        "+1",
-                                        "Move workspace to next monitor",
-                                    ),
+                                    ("Wider (+40px)", "resizeactive", "40 0", "Grow window width"),
+                                    ("Narrower (-40px)", "resizeactive", "-40 0", "Shrink window width"),
+                                    ("Taller (+40px)", "resizeactive", "0 40", "Grow window height"),
+                                    ("Shorter (-40px)", "resizeactive", "0 -40", "Shrink window height"),
+                                    ("Toggle Split", "layoutmsg", "togglesplit", "Toggle split direction"),
+                                    ("Swap Master", "layoutmsg", "swapwithmaster", "Swap with master window"),
+                                    ("Next Monitor", "focusmonitor", "+1", "Focus next monitor"),
+                                    ("Window → Next Mon", "movewindow", "mon:+1", "Move active window to next monitor"),
+                                    ("Swap Monitor WS", "swapactiveworkspaces", "current +1", "Swap active workspaces between monitors"),
+                                    ("WS → Monitor ←", "movecurrentworkspacetomonitor", "l", "Move current workspace to left monitor"),
+                                    ("WS → Monitor →", "movecurrentworkspacetomonitor", "r", "Move current workspace to right monitor"),
                                 ];
                                 div()
                                     .flex()
@@ -1737,24 +1707,16 @@ impl KeysView {
                 }
                 ActionKind::Command => {
                     let presets = [
-                        ("Terminal", "alacritty", "Launch Terminal"),
+                        ("Terminal (Kitty)", "kitty", "Launch Terminal (Kitty)"),
+                        ("Files (Nautilus)", "nautilus", "Open File Manager"),
                         ("Browser", "xdg-open https://", "Open Browser"),
-                        ("Files", "xdg-open ~", "Open File Manager"),
                         ("Settings", "daly-settings", "Open DalySettings"),
                         ("Wallpapers", "daly-paper", "Open DalyPaper"),
-                        (
-                            "Screenshot Area",
-                            "grim -g \"$(slurp)\" ~/Pictures/shot.png",
-                            "Screenshot selected area",
-                        ),
-                        (
-                            "Screenshot Full",
-                            "grim ~/Pictures/shot.png",
-                            "Screenshot full screen",
-                        ),
+                        ("System Monitor", "daly-mon", "Open DalyMon System Monitor"),
+                        ("App Store", "daly-pkg", "Open DalyPkg App Store"),
                         (
                             "Volume +5%",
-                            "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+",
+                            "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+",
                             "Increase volume",
                         ),
                         (
@@ -2126,13 +2088,15 @@ impl Render for KeysView {
                                         )
                                     })
                                     .child(
-                                        Button::new("kb-prof-reset", "Reset")
-                                            .variant(ButtonVariant::Ghost)
+                                        Button::new("kb-prof-reset", "Reset Defaults")
+                                            .variant(ButtonVariant::Secondary)
                                             .size(ButtonSize::Sm)
                                             .on_click(cx.listener(|v, _, _, cx| {
-                                                v.snapshot.config.keybinds.entries =
-                                                    KeybindsConfig::default_entries();
-                                                v.save_and_sync("Reset defaults", cx);
+                                                v.snapshot
+                                                    .config
+                                                    .keybinds
+                                                    .reset_active_profile_to_defaults();
+                                                v.save_and_sync("Restored 2-monitor defaults", cx);
                                             })),
                                     )
                                     .child(

@@ -655,9 +655,12 @@ impl HyprlandConfigGenerator {
              \x20       border_size = {},\n\
              \x20       layout = \"{}\",\n\
              \x20       col = {{\n\
-             \x20           active_border = \"rgba({}ff)\",\n\
-             \x20           inactive_border = \"rgba(30333Dff)\",\n\
+             \x20           active_border = \"rgba({}cc)\",\n\
+             \x20           inactive_border = \"rgba(262933cc)\",\n\
              \x20       }},\n\
+             \x20   }},\n\
+             \x20   binds = {{\n\
+             \x20       window_direction_monitor_fallback = true,\n\
              \x20   }},\n\
              \x20   decoration = {{\n\
              \x20       rounding = {},\n\
@@ -802,61 +805,226 @@ impl HyprlandConfigGenerator {
             chord_parts.push(entry.key.clone());
             let chord = chord_parts.join(" + ");
 
-            let rhs = match &entry.action {
-                KeybindAction::DalyShellSurface { surface } => {
+            let (rhs, bind_opts): (String, Option<&'static str>) = match &entry.action {
+                KeybindAction::DalyShellSurface { surface } => (
                     format!(
                         "hl.dsp.exec_cmd(\"{}\")",
                         escape_lua_string(&format!("dalyshell-ctl toggle {surface}"))
-                    )
-                }
-                KeybindAction::ShellCommand { command } => {
-                    format!("hl.dsp.exec_cmd(\"{}\")", escape_lua_string(command))
-                }
-                KeybindAction::HyprDispatcher { dispatcher, args } => match dispatcher.as_str() {
-                    "togglefloating" => "hl.dsp.window.float({ action = \"toggle\" })".into(),
-                    "killactive" => "hl.dsp.window.close()".into(),
-                    "fullscreen" => "hl.dsp.window.fullscreen()".into(),
-                    "layoutmsg" => {
-                        format!("hl.dsp.layout(\"{}\")", escape_lua_string(args))
-                    }
-                    "workspace" => {
-                        format!(
-                            "hl.dsp.focus({{ workspace = \"{}\" }})",
-                            escape_lua_string(args)
-                        )
-                    }
-                    "movetoworkspace" | "movetoworkspacesilent" => format!(
-                        "hl.dsp.window.move({{ workspace = \"{}\" }})",
-                        escape_lua_string(args)
                     ),
-                    "togglespecialworkspace" => format!(
-                        "hl.dsp.workspace.toggle_special(\"{}\")",
-                        escape_lua_string(args)
-                    ),
-                    other => {
-                        let cmd = if args.trim().is_empty() {
-                            format!("hyprctl dispatch {other}")
-                        } else {
-                            format!("hyprctl dispatch {other} {args}")
-                        };
-                        format!("hl.dsp.exec_cmd(\"{}\")", escape_lua_string(&cmd))
+                    None,
+                ),
+                KeybindAction::ShellCommand { command } => (
+                    format!("hl.dsp.exec_cmd(\"{}\")", escape_lua_string(command)),
+                    None,
+                ),
+                KeybindAction::HyprDispatcher { dispatcher, args } => {
+                    let arg = args.trim();
+                    match dispatcher.as_str() {
+                        "movefocus" => {
+                            if let Some(dir) = lua_direction(arg) {
+                                (format!("hl.dsp.focus({{ direction = \"{dir}\" }})"), None)
+                            } else {
+                                (
+                                    format!(
+                                        "hl.dsp.exec_cmd(\"hyprctl dispatch movefocus {}\")",
+                                        escape_lua_string(arg)
+                                    ),
+                                    None,
+                                )
+                            }
+                        }
+                        "movewindow" => {
+                            if let Some(dir) = lua_direction(arg) {
+                                (
+                                    format!("hl.dsp.window.move({{ direction = \"{dir}\" }})"),
+                                    None,
+                                )
+                            } else {
+                                (
+                                    format!(
+                                        "hl.dsp.exec_cmd(\"hyprctl dispatch movewindow {}\")",
+                                        escape_lua_string(arg)
+                                    ),
+                                    None,
+                                )
+                            }
+                        }
+                        "swapwindow" => {
+                            if let Some(dir) = lua_direction(arg) {
+                                (
+                                    format!("hl.dsp.window.swap({{ direction = \"{dir}\" }})"),
+                                    None,
+                                )
+                            } else {
+                                (
+                                    format!(
+                                        "hl.dsp.exec_cmd(\"hyprctl dispatch swapwindow {}\")",
+                                        escape_lua_string(arg)
+                                    ),
+                                    None,
+                                )
+                            }
+                        }
+                        "resizeactive" => {
+                            let mut parts = arg.split_whitespace();
+                            let dx = parts.next().and_then(|s| s.parse::<i32>().ok());
+                            let dy = parts.next().and_then(|s| s.parse::<i32>().ok());
+                            if let (Some(x), Some(y)) = (dx, dy) {
+                                (
+                                    format!(
+                                        "hl.dsp.window.resize({{ x = {x}, y = {y}, relative = true }})"
+                                    ),
+                                    Some("{ repeating = true }"),
+                                )
+                            } else {
+                                (
+                                    format!(
+                                        "hl.dsp.exec_cmd(\"hyprctl dispatch resizeactive {}\")",
+                                        escape_lua_string(arg)
+                                    ),
+                                    Some("{ repeating = true }"),
+                                )
+                            }
+                        }
+                        "focusmonitor" => (
+                            format!(
+                                "hl.dsp.focus({{ monitor = \"{}\" }})",
+                                escape_lua_string(arg)
+                            ),
+                            None,
+                        ),
+                        "movecurrentworkspacetomonitor" => (
+                            format!(
+                                "hl.dsp.workspace.move({{ monitor = \"{}\" }})",
+                                escape_lua_string(arg)
+                            ),
+                            None,
+                        ),
+                        "swapactiveworkspaces" => {
+                            let mut parts = arg.split_whitespace();
+                            let m1 = parts.next().unwrap_or("current");
+                            let m2 = parts.next().unwrap_or("+1");
+                            (
+                                format!(
+                                    "hl.dsp.workspace.swap_monitors({{ monitor1 = \"{}\", monitor2 = \"{}\" }})",
+                                    escape_lua_string(m1),
+                                    escape_lua_string(m2),
+                                ),
+                                None,
+                            )
+                        }
+                        "togglefloating" => {
+                            ("hl.dsp.window.float({ action = \"toggle\" })".into(), None)
+                        }
+                        "killactive" => ("hl.dsp.window.close()".into(), None),
+                        "pin" => ("hl.dsp.window.pin()".into(), None),
+                        "centerwindow" => ("hl.dsp.window.center()".into(), None),
+                        "cyclenext" => ("hl.dsp.window.cycle_next()".into(), None),
+                        "fullscreen" => {
+                            if arg == "1" || arg.eq_ignore_ascii_case("maximized") {
+                                (
+                                    "hl.dsp.window.fullscreen({ mode = \"maximized\" })".into(),
+                                    None,
+                                )
+                            } else {
+                                (
+                                    "hl.dsp.window.fullscreen({ mode = \"fullscreen\" })".into(),
+                                    None,
+                                )
+                            }
+                        }
+                        "togglesplit" => ("hl.dsp.layout(\"togglesplit\")".into(), None),
+                        "layoutmsg" => (
+                            format!("hl.dsp.layout(\"{}\")", escape_lua_string(arg)),
+                            None,
+                        ),
+                        "workspace" => {
+                            if let Ok(num) = arg.parse::<i32>() {
+                                (format!("hl.dsp.focus({{ workspace = {num} }})"), None)
+                            } else {
+                                (
+                                    format!(
+                                        "hl.dsp.focus({{ workspace = \"{}\" }})",
+                                        escape_lua_string(arg)
+                                    ),
+                                    None,
+                                )
+                            }
+                        }
+                        "movetoworkspace" | "movetoworkspacesilent" => {
+                            if let Ok(num) = arg.parse::<i32>() {
+                                (format!("hl.dsp.window.move({{ workspace = {num} }})"), None)
+                            } else {
+                                (
+                                    format!(
+                                        "hl.dsp.window.move({{ workspace = \"{}\" }})",
+                                        escape_lua_string(arg)
+                                    ),
+                                    None,
+                                )
+                            }
+                        }
+                        "togglespecialworkspace" => (
+                            format!(
+                                "hl.dsp.workspace.toggle_special(\"{}\")",
+                                escape_lua_string(arg)
+                            ),
+                            None,
+                        ),
+                        other => {
+                            let cmd = if arg.is_empty() {
+                                format!("hyprctl dispatch {other}")
+                            } else {
+                                format!("hyprctl dispatch {other} {arg}")
+                            };
+                            (
+                                format!("hl.dsp.exec_cmd(\"{}\")", escape_lua_string(&cmd)),
+                                None,
+                            )
+                        }
                     }
-                },
+                }
             };
 
-            out.push_str(&format!(
-                "-- {}\nhl.bind(\"{}\", {rhs})\n",
-                entry.description.replace('\n', " "),
-                escape_lua_string(&chord),
-            ));
+            if let Some(opts) = bind_opts {
+                out.push_str(&format!(
+                    "-- {}\nhl.bind(\"{}\", {rhs}, {opts})\n",
+                    entry.description.replace('\n', " "),
+                    escape_lua_string(&chord),
+                ));
+            } else {
+                out.push_str(&format!(
+                    "-- {}\nhl.bind(\"{}\", {rhs})\n",
+                    entry.description.replace('\n', " "),
+                    escape_lua_string(&chord),
+                ));
+            }
         }
 
-        // Standard mouse drag/resize bindings for floating windows (Super + LMB / RMB)
+        // Standard numeric workspaces (1-9), wheel scroll, floating mouse drag/resize, & media keys
         let mod_key = escape_lua_string(&config.keybinds.main_mod);
         out.push_str(&format!(
-            "\n-- Floating window mouse drag & resize\n\
+            "\n-- Workspaces 1..9 & mouse wheel navigation\n\
+             for i = 1, 9 do\n\
+             \x20   hl.bind(\"{mod_key} + \" .. i, hl.dsp.focus({{ workspace = i }}))\n\
+             \x20   hl.bind(\"{mod_key} + SHIFT + \" .. i, hl.dsp.window.move({{ workspace = i }}))\n\
+             end\n\
+             hl.bind(\"{mod_key} + mouse_down\", hl.dsp.focus({{ workspace = \"e+1\" }}))\n\
+             hl.bind(\"{mod_key} + mouse_up\", hl.dsp.focus({{ workspace = \"e-1\" }}))\n\
+             \n-- Floating window mouse drag & resize\n\
              hl.bind(\"{mod_key} + mouse:272\", hl.dsp.window.drag(), {{ mouse = true }})\n\
-             hl.bind(\"{mod_key} + mouse:273\", hl.dsp.window.resize(), {{ mouse = true }})\n"
+             hl.bind(\"{mod_key} + mouse:273\", hl.dsp.window.resize(), {{ mouse = true }})\n\
+             \n-- Hardware volume, brightness & media keys\n\
+             hl.bind(\"XF86AudioRaiseVolume\", hl.dsp.exec_cmd(\"wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+\"), {{ locked = true, repeating = true }})\n\
+             hl.bind(\"XF86AudioLowerVolume\", hl.dsp.exec_cmd(\"wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-\"), {{ locked = true, repeating = true }})\n\
+             hl.bind(\"XF86AudioMute\", hl.dsp.exec_cmd(\"wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle\"), {{ locked = true }})\n\
+             hl.bind(\"XF86AudioMicMute\", hl.dsp.exec_cmd(\"wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle\"), {{ locked = true }})\n\
+             hl.bind(\"XF86MonBrightnessUp\", hl.dsp.exec_cmd(\"brightnessctl -e4 -n2 set 5%+\"), {{ locked = true, repeating = true }})\n\
+             hl.bind(\"XF86MonBrightnessDown\", hl.dsp.exec_cmd(\"brightnessctl -e4 -n2 set 5%-\"), {{ locked = true, repeating = true }})\n\
+             hl.bind(\"XF86AudioPlay\", hl.dsp.exec_cmd(\"playerctl play-pause\"), {{ locked = true }})\n\
+             hl.bind(\"XF86AudioPause\", hl.dsp.exec_cmd(\"playerctl play-pause\"), {{ locked = true }})\n\
+             hl.bind(\"XF86AudioNext\", hl.dsp.exec_cmd(\"playerctl next\"), {{ locked = true }})\n\
+             hl.bind(\"XF86AudioPrev\", hl.dsp.exec_cmd(\"playerctl previous\"), {{ locked = true }})\n"
         ));
 
         out
@@ -999,15 +1167,37 @@ impl HyprlandConfigGenerator {
             ));
         }
         out.push_str(
-            "\n# Floating window mouse drag & resize\n\
+            "\n# Workspaces 1..9\n\
+             bind = $dalyMod, 1, workspace, 1\n\
+             bind = $dalyMod, 2, workspace, 2\n\
+             bind = $dalyMod, 3, workspace, 3\n\
+             bind = $dalyMod, 4, workspace, 4\n\
+             bind = $dalyMod, 5, workspace, 5\n\
+             bind = $dalyMod, 6, workspace, 6\n\
+             bind = $dalyMod, 7, workspace, 7\n\
+             bind = $dalyMod, 8, workspace, 8\n\
+             bind = $dalyMod, 9, workspace, 9\n\
+             bind = $dalyMod SHIFT, 1, movetoworkspace, 1\n\
+             bind = $dalyMod SHIFT, 2, movetoworkspace, 2\n\
+             bind = $dalyMod SHIFT, 3, movetoworkspace, 3\n\
+             bind = $dalyMod SHIFT, 4, movetoworkspace, 4\n\
+             bind = $dalyMod SHIFT, 5, movetoworkspace, 5\n\
+             bind = $dalyMod SHIFT, 6, movetoworkspace, 6\n\
+             bind = $dalyMod SHIFT, 7, movetoworkspace, 7\n\
+             bind = $dalyMod SHIFT, 8, movetoworkspace, 8\n\
+             bind = $dalyMod SHIFT, 9, movetoworkspace, 9\n\
+             bind = $dalyMod, mouse_down, workspace, e+1\n\
+             bind = $dalyMod, mouse_up, workspace, e-1\n\
+             \n# Floating window mouse drag & resize\n\
              bindm = $dalyMod, mouse:272, movewindow\n\
              bindm = $dalyMod, mouse:273, resizewindow\n",
         );
         out
     }
 
-    /// DalyLock Sync: generate a crisp Flat Dark/Light `hyprlock.conf` inheriting
-    /// the active `DalyPaper` wallpaper, UI typeface, blur/dim level, and accent ring.
+    /// DalyLock Sync: generate a crisp macOS-inspired Flat Dark/Light `hyprlock.conf`.
+    /// Blurred wallpaper renders across ALL monitors (`background { monitor = }`), while
+    /// clock, user greeting, password capsule, layout & media appear ONLY on the Primary monitor.
     pub fn render_hyprlock(config: &DalyConfig) -> String {
         let is_dark = config.appearance.theme_mode == daly_config::ThemeMode::Dark;
         let raw_accent = config.appearance.accent.trim_start_matches('#');
@@ -1029,23 +1219,64 @@ impl HyprlandConfigGenerator {
                     || low.ends_with(".gif"))
             })
             .unwrap_or("screenshot");
-        let blur_passes = (config.wallpaper.blur_strength as u32 / 2).clamp(1, 4);
-        let blur_size = (config.wallpaper.blur_strength as u32 + 2).clamp(2, 12);
-        let brightness = (1.0 - (config.wallpaper.dim_percent as f32 / 100.0) * 0.65).clamp(0.3, 1.0);
-        let (fg_rgb, muted_rgb, pill_bg) = if is_dark {
-            ("rgb(240, 241, 244)", "rgb(142, 147, 160)", "rgba(19, 20, 25, 0.88)")
+
+        // Resolve primary display so the unlock UI never duplicates across secondary monitors.
+        let primary_monitor = config
+            .display
+            .preferred_monitor
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                config
+                    .display
+                    .monitors
+                    .iter()
+                    .find(|m| m.x == 0 && m.y == 0)
+                    .or_else(|| {
+                        config
+                            .display
+                            .monitors
+                            .iter()
+                            .max_by_key(|m| (m.width as u64) * (m.height as u64))
+                    })
+                    .or_else(|| config.display.monitors.first())
+                    .map(|m| m.name.as_str())
+            })
+            .unwrap_or("");
+
+        let blur_passes = (config.wallpaper.blur_strength as u32 / 2).clamp(2, 4);
+        let blur_size = (config.wallpaper.blur_strength as u32 + 3).clamp(4, 12);
+        let brightness = (1.0 - (config.wallpaper.dim_percent as f32 / 100.0) * 0.65).clamp(0.32, 0.88);
+        let (fg_rgb, date_rgba, muted_rgb, pill_bg, pill_border) = if is_dark {
+            (
+                "rgb(245, 246, 250)",
+                "rgba(240, 241, 244, 0.80)",
+                "rgba(205, 210, 224, 0.72)",
+                "rgba(14, 15, 20, 0.72)",
+                "rgba(255, 255, 255, 0.16)",
+            )
         } else {
-            ("rgb(20, 22, 28)", "rgb(92, 97, 110)", "rgba(248, 249, 251, 0.90)")
+            (
+                "rgb(20, 22, 28)",
+                "rgba(24, 27, 36, 0.76)",
+                "rgba(66, 71, 86, 0.78)",
+                "rgba(248, 249, 251, 0.84)",
+                "rgba(0, 0, 0, 0.14)",
+            )
         };
 
         format!(
             "# Generated by DalyShell (DalyLock Sync) — DO NOT EDIT MANUALLY\n\
-             # Link or source from ~/.config/hypr/hyprlock.conf\n\n\
+             # Link or source from ~/.config/hypr/hyprlock.conf\n\
+             # Secondary monitors show only the clean blurred wallpaper; login UI appears only on Primary ({primary_monitor_note}).\n\n\
              general {{\n\
              \x20   hide_cursor = true\n\
              \x20   grace = 2\n\
              \x20   no_fade_in = false\n\
+             \x20   disable_loading_bar = true\n\
              }}\n\n\
+             # Calm blurred wallpaper across ALL connected monitors\n\
              background {{\n\
              \x20   monitor =\n\
              \x20   path = {wp_path}\n\
@@ -1053,66 +1284,98 @@ impl HyprlandConfigGenerator {
              \x20   blur_size = {blur_size}\n\
              \x20   brightness = {brightness:.2}\n\
              \x20   contrast = 0.96\n\
+             \x20   vibrancy = 0.12\n\
              }}\n\n\
+             # Upper-third Date (Primary display only)\n\
              label {{\n\
-             \x20   monitor =\n\
+             \x20   monitor = {primary_monitor}\n\
+             \x20   text = cmd[update:60000] date +\"%A, %d %B\"\n\
+             \x20   color = {date_rgba}\n\
+             \x20   font_size = 16\n\
+             \x20   font_family = {font} Medium\n\
+             \x20   shadow_passes = 1\n\
+             \x20   shadow_size = 4\n\
+             \x20   shadow_color = rgba(0, 0, 0, 0.35)\n\
+             \x20   position = 0, -124\n\
+             \x20   halign = center\n\
+             \x20   valign = top\n\
+             }}\n\n\
+             # Upper-third Sleek Clock (Primary display only)\n\
+             label {{\n\
+             \x20   monitor = {primary_monitor}\n\
              \x20   text = $TIME\n\
              \x20   color = {fg_rgb}\n\
-             \x20   font_size = 76\n\
+             \x20   font_size = 88\n\
              \x20   font_family = {font} SemiBold\n\
-             \x20   position = 0, 120\n\
+             \x20   shadow_passes = 2\n\
+             \x20   shadow_size = 6\n\
+             \x20   shadow_color = rgba(0, 0, 0, 0.36)\n\
+             \x20   position = 0, -152\n\
              \x20   halign = center\n\
-             \x20   valign = center\n\
+             \x20   valign = top\n\
              }}\n\n\
+             # Lower-third User Label (Primary display only)\n\
              label {{\n\
-             \x20   monitor =\n\
-             \x20   text = cmd[update:60000] date +\"%A, %d %B\"\n\
-             \x20   color = {muted_rgb}\n\
-             \x20   font_size = 16\n\
-             \x20   font_family = {font}\n\
-             \x20   position = 0, 44\n\
+             \x20   monitor = {primary_monitor}\n\
+             \x20   text = $USER\n\
+             \x20   color = {date_rgba}\n\
+             \x20   font_size = 13\n\
+             \x20   font_family = {font} Medium\n\
+             \x20   shadow_passes = 1\n\
+             \x20   shadow_size = 3\n\
+             \x20   shadow_color = rgba(0, 0, 0, 0.35)\n\
+             \x20   position = 0, 178\n\
              \x20   halign = center\n\
-             \x20   valign = center\n\
+             \x20   valign = bottom\n\
              }}\n\n\
+             # Lower-third Frosted Capsule Password Field (Primary display only)\n\
              input-field {{\n\
-             \x20   monitor =\n\
-             \x20   size = 260, 44\n\
+             \x20   monitor = {primary_monitor}\n\
+             \x20   size = 248, 42\n\
              \x20   outline_thickness = 1\n\
              \x20   dots_size = 0.22\n\
              \x20   dots_spacing = 0.28\n\
              \x20   dots_center = true\n\
-             \x20   outer_color = rgba({accent}aa)\n\
+             \x20   outer_color = {pill_border}\n\
              \x20   inner_color = {pill_bg}\n\
              \x20   font_color = {fg_rgb}\n\
              \x20   fade_on_empty = false\n\
-             \x20   rounding = 12\n\
-             \x20   placeholder_text = <span foreground=\"##8E93A0\">Password</span>\n\
-             \x20   check_color = rgba({accent}ff)\n\
-             \x20   fail_color = rgba(F87171ff)\n\
-             \x20   position = 0, -64\n\
-             \x20   halign = center\n\
-             \x20   valign = center\n\
-             }}\n\n\
-             label {{\n\
-             \x20   monitor =\n\
-             \x20   text = $LAYOUT\n\
-             \x20   color = {muted_rgb}\n\
-             \x20   font_size = 12\n\
-             \x20   font_family = {font} Medium\n\
-             \x20   position = 0, -114\n\
-             \x20   halign = center\n\
-             \x20   valign = center\n\
-             }}\n\n\
-             label {{\n\
-             \x20   monitor =\n\
-             \x20   text = cmd[update:4000] playerctl metadata --format '{{{{title}}}}  ·  {{{{artist}}}}' 2>/dev/null || true\n\
-             \x20   color = {muted_rgb}\n\
-             \x20   font_size = 13\n\
-             \x20   font_family = {font}\n\
-             \x20   position = 0, 44\n\
+             \x20   rounding = -1\n\
+             \x20   placeholder_text = <span foreground=\"##8E93A0\">Enter password</span>\n\
+             \x20   check_color = rgba({accent}ee)\n\
+             \x20   fail_color = rgba(F87171ee)\n\
+             \x20   fail_text = <span foreground=\"##F87171\">Incorrect password</span>\n\
+             \x20   position = 0, 122\n\
              \x20   halign = center\n\
              \x20   valign = bottom\n\
-             }}\n"
+             }}\n\n\
+             # Quiet Keyboard Layout Indicator (Primary display only)\n\
+             label {{\n\
+             \x20   monitor = {primary_monitor}\n\
+             \x20   text = $LAYOUT\n\
+             \x20   color = {muted_rgb}\n\
+             \x20   font_size = 11\n\
+             \x20   font_family = {font} Medium\n\
+             \x20   position = 0, 86\n\
+             \x20   halign = center\n\
+             \x20   valign = bottom\n\
+             }}\n\n\
+             # Subtle Now Playing Track (Primary display only)\n\
+             label {{\n\
+             \x20   monitor = {primary_monitor}\n\
+             \x20   text = cmd[update:4000] playerctl metadata --format '{{{{title}}}}  ·  {{{{artist}}}}' 2>/dev/null || true\n\
+             \x20   color = {muted_rgb}\n\
+             \x20   font_size = 12\n\
+             \x20   font_family = {font}\n\
+             \x20   position = 0, 32\n\
+             \x20   halign = center\n\
+             \x20   valign = bottom\n\
+             }}\n",
+            primary_monitor_note = if primary_monitor.is_empty() {
+                "auto"
+            } else {
+                primary_monitor
+            }
         )
     }
 }
@@ -1278,6 +1541,17 @@ impl EcosystemThemeGenerator {
     }
 }
 
+/// Convert short Hyprland direction tokens (`l/r/u/d` or full words) into Hyprland 0.57 Lua directions.
+fn lua_direction(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "l" | "left" => Some("left"),
+        "r" | "right" => Some("right"),
+        "u" | "up" => Some("up"),
+        "d" | "down" => Some("down"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1305,6 +1579,7 @@ mod tests {
         cfg.window_management
             .workspace_layouts
             .insert(2, LayoutKind::Monocle);
+        cfg.display.preferred_monitor = Some("DP-1".into());
 
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1315,10 +1590,22 @@ mod tests {
 
         let lua = fs::read_to_string(dir.join("dalyshell.lua")).unwrap();
         assert!(lua.contains("hl.config("));
+        assert!(lua.contains("window_direction_monitor_fallback = true"));
         assert!(lua.contains("hl.workspace_rule({ workspace = \"2\", layout = \"monocle\" })"));
         assert!(lua.contains("hl.layer_rule("));
         assert!(lua.contains("hl.bind(\"SUPER + Space\""));
+        assert!(lua.contains("hl.dsp.focus({ direction = \"left\" })"));
+        assert!(lua.contains("hl.dsp.window.move({ direction = \"right\" })"));
+        assert!(lua.contains("hl.dsp.window.swap({ direction = \"left\" })"));
+        assert!(lua.contains("hl.dsp.window.resize({ x = -40, y = 0, relative = true })"));
+        assert!(lua.contains("hl.dsp.workspace.swap_monitors({ monitor1 = \"current\", monitor2 = \"+1\" })"));
         assert!(lua.contains("hl.dsp.window.float("));
+        assert!(lua.contains("for i = 1, 9 do"));
+
+        let lock = fs::read_to_string(dir.join("hyprlock.conf")).unwrap();
+        assert!(lock.contains("background {\n    monitor =\n"));
+        assert!(lock.contains("input-field {\n    monitor = DP-1\n"));
+        assert!(!lock.contains("input-field {\n    monitor =\n"));
 
         let layouts = fs::read_to_string(dir.join("layouts.conf")).unwrap();
         assert!(layouts.contains("layout = scrolling"));
@@ -1329,6 +1616,7 @@ mod tests {
 
         let keybinds = fs::read_to_string(dir.join("keybinds.conf")).unwrap();
         assert!(keybinds.contains("Space"));
+        assert!(keybinds.contains("bind = $dalyMod, 1, workspace, 1"));
 
         let _ = fs::remove_dir_all(&dir);
     }
