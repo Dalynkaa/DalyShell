@@ -167,10 +167,18 @@ COMPANION_PKGS=(
   # Lockscreen & idle daemon
   hyprlock
   hypridle
-  # Terminals & prompt
+  # Terminals, shell & modern CLI toolchain
   kitty
   alacritty
+  zsh
+  zsh-autosuggestions
+  zsh-syntax-highlighting
+  zsh-completions
   starship
+  eza
+  bat
+  zoxide
+  fastfetch
   # File managers (GUI + TUI)
   nautilus
   yazi
@@ -346,9 +354,11 @@ if command -v gsettings >/dev/null 2>&1; then
   run "gsettings set org.gnome.desktop.interface font-name 'Inter 10' || true"
 fi
 
-# Install Starship minimal monochrome prompt (preserve existing if present)
-if [[ ! -f "$CFG_HOME/starship.toml" ]]; then
-  run "install -Dm644 \"$ROOT/packaging/arch/configs/starship.toml\" \"$CFG_HOME/starship.toml\""
+# Wire curated Zsh, Bash, Starship (live accent-synced) & Fastfetch configs
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  info "[dry-run] Would run scripts/setup-terminal.sh --no-pacman"
+else
+  bash "$ROOT/scripts/setup-terminal.sh" --no-pacman
 fi
 
 # Install hypridle & link hyprlock to DalyLock Sync (with backup)

@@ -5,18 +5,20 @@ set -euo pipefail
 # Usage:
 #   bash scripts/update-shell.sh                # rebuild core, shell, bar, settings, keys + sync SDDM
 #   bash scripts/update-shell.sh --reset-keys   # also refresh [keybinds] in config.toml to new 2-monitor defaults
+#   bash scripts/update-shell.sh --terminal     # also run full Kitty + Zsh + Starship + CLI setup
 #   bash scripts/update-shell.sh all            # rebuild all 20 DalyShell binaries
-#   bash scripts/update-shell.sh all --reset-keys
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 BUILD_ALL=0
 RESET_KEYS=0
+SETUP_TERM=0
 for arg in "$@"; do
   case "$arg" in
     all|--all) BUILD_ALL=1 ;;
     --reset-keys) RESET_KEYS=1 ;;
+    --terminal) SETUP_TERM=1 ;;
     *) echo "Unknown flag: $arg" >&2; exit 1 ;;
   esac
 done
@@ -85,6 +87,10 @@ if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -n "${WAYLAND_DISPLAY:-}" ]]; the
     echo "==> Reloading Hyprland bindings & primary-only DalyLock config..."
     hyprctl reload >/dev/null 2>&1 || true
   fi
+fi
+
+if [[ "$SETUP_TERM" -eq 1 ]]; then
+  bash "$ROOT/scripts/setup-terminal.sh"
 fi
 
 echo "==> Done! DalyShell updated live."

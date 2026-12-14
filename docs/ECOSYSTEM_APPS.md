@@ -7,8 +7,8 @@ Every utility below is pre-configured and automatically themed by `install.sh` +
 | **Compositor** | `hyprland` | `xdg-desktop-portal-hyprland` | Live via `dalyshell.lua` + `hyprctl` |
 | **Login Screen (DM)** | `sddm` | Custom `dalyshell` QML theme | `/usr/share/sddm/themes/dalyshell` |
 | **Lockscreen & Idle** | `hyprlock` + `hypridle` | — | Live via **DalyLock Sync** (`generated/hypr/hyprlock.conf`) |
-| **Terminal** | `kitty` | `alacritty` | Live via `generated/themes/kitty.conf` & `alacritty.toml` |
-| **Shell Prompt** | `starship` | `zsh` / `fish` | Minimal monochrome `starship.toml` |
+| **Terminal** | `kitty` | `alacritty` | Live via `generated/themes/kitty.conf` (`SIGUSR1` hot-reload) & `alacritty.toml` |
+| **Shell & Prompt** | `zsh` + `starship` | `bash` (`eza`, `bat`, `zoxide`, `fzf`, `fastfetch`) | Live accent-synced `generated/themes/starship.toml` + `daly-shell.zsh` |
 | **File Manager (GUI)** | `nautilus` | `adw-gtk-theme` (dark) | Live via `generated/themes/gtk-colors.css` |
 | **File Manager (TUI)** | `yazi` | `fd`, `ripgrep`, `fzf` | Live via `generated/themes/yazi-theme.toml` |
 | **Wallpaper Daemon** | `swww` | `hyprpaper` / `swaybg` | Driven live by `DalyPaper` (`daly-paper`) |

@@ -1,24 +1,70 @@
-# Minimal monochrome Starship prompt matching DalyShell Flat Dark Minimalism
-add_newline = false
-format = "$directory$git_branch$git_status$rust$character"
+# Minimal Flat Dark Starship prompt matching DalyShell
+"$schema" = 'https://starship.rs/config-schema.json'
+
+add_newline = true
+command_timeout = 800
+format = "$directory$git_branch$git_status$rust$nodejs$python$golang$docker_context$line_break$character"
+right_format = "$cmd_duration"
 
 [character]
-success_symbol = "[›](bold #A78BFA)"
-error_symbol = "[›](bold #F87171)"
+success_symbol = "[❯](bold #A78BFA)"
+error_symbol = "[❯](bold #F87171)"
+vimcmd_symbol = "[❮](bold #34D399)"
 
 [directory]
-style = "bold #F0F1F4"
+style = "bold #ECEEF4"
 truncation_length = 3
 truncation_symbol = "…/"
+truncate_to_repo = true
+format = "[$path]($style)[$read_only]($read_only_style) "
+read_only = " 󰌾"
+read_only_style = "#F87171"
 
 [git_branch]
-format = "[$branch]($style) "
-style = "#8E93A0"
+symbol = "󰘬 "
+style = "#7C8292"
+format = "[$symbol$branch]($style) "
 
 [git_status]
-format = "([$all_status$ahead_behind]($style) )"
 style = "#A78BFA"
+format = "([$all_status$ahead_behind]($style) )"
+conflicted = "="
+ahead = "⇡${count}"
+behind = "⇣${count}"
+diverged = "⇕"
+untracked = "?"
+stashed = "*"
+modified = "!"
+staged = "+"
+deleted = "✘"
+
+[cmd_duration]
+min_time = 2000
+style = "#7C8292"
+format = "[$duration]($style)"
 
 [rust]
-format = "[$version]($style) "
-style = "#8E93A0"
+symbol = "󱘗 "
+style = "#7C8292"
+format = "[$symbol$version]($style) "
+
+[nodejs]
+symbol = "󰎙 "
+style = "#7C8292"
+format = "[$symbol$version]($style) "
+
+[python]
+symbol = "󰌠 "
+style = "#7C8292"
+format = "[$symbol$version]($style) "
+
+[golang]
+symbol = "󰟓 "
+style = "#7C8292"
+format = "[$symbol$version]($style) "
+
+[docker_context]
+symbol = "󰡨 "
+style = "#7C8292"
+format = "[$symbol$context]($style) "
+only_with_files = true
