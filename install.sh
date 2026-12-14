@@ -373,13 +373,15 @@ $( [[ "$HAS_NVIDIA" -eq 1 ]] && echo 'dofile(os.getenv("HOME") .. "/.config/daly
 dofile(os.getenv("HOME") .. "/.config/dalyshell/generated/hypr/dalyshell.lua")
 
 -- Autostart DalyShell ecosystem (ONE unified GPU process for Bar + all 11 overlays!)
-hl.exec_once("swww-daemon")
-hl.exec_once("hypridle")
-hl.exec_once("/usr/lib/polkit-kde-authentication-agent-1")
-hl.exec_once("dalyshell-core")
-hl.exec_once("daly-shell")
--- Launch first-run welcome wizard automatically if not yet completed
-hl.exec_once("bash -c 'grep -q \"welcome_completed = true\" ~/.config/dalyshell/config.toml 2>/dev/null || daly-welcome'")
+hl.on("hyprland.start", function()
+  hl.exec_cmd("swww-daemon")
+  hl.exec_cmd("hypridle")
+  hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
+  hl.exec_cmd("dalyshell-core")
+  hl.exec_cmd("daly-shell")
+  -- Launch first-run welcome wizard automatically if not yet completed
+  hl.exec_cmd("bash -c 'grep -q \"welcome_completed = true\" ~/.config/dalyshell/config.toml 2>/dev/null || daly-welcome'")
+end)
 EOF
   fi
 else
