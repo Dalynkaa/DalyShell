@@ -71,9 +71,17 @@ pub struct MonitorInfo {
     pub width: u32,
     pub height: u32,
     pub refresh_rate: f32,
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
     pub scale: f32,
+    #[serde(default)]
+    pub transform: u8,
     pub focused: bool,
     pub active_workspace_id: i32,
+    #[serde(default)]
+    pub available_modes: Vec<String>,
 }
 
 /// Parsed Hyprland `socket2` event.
@@ -329,11 +337,19 @@ struct RawHyprMonitor {
     #[serde(default, rename = "refreshRate")]
     refresh_rate: f32,
     #[serde(default)]
+    x: i32,
+    #[serde(default)]
+    y: i32,
+    #[serde(default)]
     scale: f32,
+    #[serde(default)]
+    transform: u8,
     #[serde(default)]
     focused: bool,
     #[serde(rename = "activeWorkspace")]
     active_workspace: RawHyprActiveWorkspace,
+    #[serde(default, rename = "availableModes")]
+    available_modes: Vec<String>,
 }
 
 fn map_layout_name(raw: &str) -> LayoutKind {
@@ -436,9 +452,13 @@ impl CompositorBackend for HyprlandIpcBackend {
                 width: m.width,
                 height: m.height,
                 refresh_rate: m.refresh_rate,
+                x: m.x,
+                y: m.y,
                 scale: m.scale,
+                transform: m.transform,
                 focused: m.focused,
                 active_workspace_id: m.active_workspace.id,
+                available_modes: m.available_modes,
             })
             .collect())
     }

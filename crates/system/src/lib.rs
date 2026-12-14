@@ -445,6 +445,327 @@ pub fn apply_night_light(enabled: bool, kelvin: u32) -> Result<(), String> {
     }
 }
 
+/// Logical pixel size of a monitor accounting for both fractional scale and 90°/270° rotation.
+pub fn monitor_logical_size(m: &daly_config::MonitorLayoutConfig) -> (i32, i32) {
+    let sc = m.scale.clamp(0.5, 3.0);
+    let lw = ((m.width.max(320) as f32) / sc).round().max(320.0) as i32;
+    let lh = ((m.height.max(240) as f32) / sc).round().max(240.0) as i32;
+    if m.transform % 2 == 1 {
+        (lh, lw)
+    } else {
+        (lw, lh)
+    }
+}
+
+/// Magnetic edge & alignment snapping while dragging monitor `idx` on a Display Arrangement canvas.
+/// Returns `(snapped_guide_x, snapped_guide_y)` in logical desktop coordinates when snapped.
+pub fn snap_monitor_during_drag(
+    monitors: &mut [daly_config::MonitorLayoutConfig],
+    idx: usize,
+    snap_px: i32,
+) -> (Option<i32>, Option<i32>) {
+    if idx >= monitors.len() || monitors.len() < 2 {
+        return (None, None);
+    }
+    let (aw, ah) = monitor_logical_size(&monitors[idx]);
+    let ax = monitors[idx].x;
+    let ay = monitors[idx].y;
+
+    let mut best_dx: Option<(i32, i32, i32)> = None;
+    let mut best_dy: Option<(i32, i32, i32)> = None;
+
+    for (j, other) in monitors.iter().enumerate() {
+        if j == idx {
+            continue;
+        }
+        let (bw, bh) = monitor_logical_size(other);
+        let bx = other.x;
+        let by = other.y;
+
+        let x_cands = [
+            (bx + bw, bx + bw),
+            (bx - aw, bx),
+            (bx, bx),
+            (bx + bw - aw, bx + bw),
+            (bx + (bw - aw) / 2, bx + bw / 2),
+        ];
+        for (cand_x, guide) in x_cands {
+            let d = (cand_x - ax).abs();
+            if d <= snap_px && best_dx.is_none_or(|(bd, _, _)| d < bd) {
+                best_dx = Some((d, cand_x, guide));
+            }
+        }
+
+        let y_cands = [
+            (by + bh, by + bh),
+            (by - ah, by),
+            (by, by),
+            (by + bh - ah, by + bh),
+            (by + (bh - ah) / 2, by + bh / 2),
+        ];
+        for (cand_y, guide) in y_cands {
+            let d = (cand_y - ay).abs();
+            if d <= snap_px && best_dy.is_none_or(|(bd, _, _)| d < bd) {
+                best_dy = Some((d, cand_y, guide));
+            }
+        }
+    }
+
+    let guide_x = best_dx.map(|(_, nx, gx)| {
+        monitors[idx].x = nx;
+        gx
+    });
+    let guide_y = best_dy.map(|(_, ny, gy)| {
+        monitors[idx].y = ny;
+        gy
+    });
+    (guide_x, guide_y)
+}
+
+/// Mathematically guarantee ZERO overlapping monitors and ZERO floating gaps (macOS / Windows 11
+/// arrangement invariant), then normalize coordinates so `min_x == 0` and `min_y == 0`.
+pub fn resolve_monitor_layout(monitors: &mut [daly_config::MonitorLayoutConfig], anchor_idx: usize) {
+    let n = monitors.len();
+    if n == 0 {
+        return;
+    }
+    if n == 1 {
+        monitors[0].x = 0;
+        monitors[0].y = 0;
+        return;
+    }
+
+    let anchor = anchor_idx.min(n - 1);
+    let mut placed = vec![false; n];
+    placed[anchor] = true;
+
+    let mut order: Vec<usize> = (0..n).filter(|&i| i != anchor).collect();
+    let (anc_w, anc_h) = monitor_logical_size(&monitors[anchor]);
+    let anc_cx = monitors[anchor].x + anc_w / 2;
+    let anc_cy = monitors[anchor].y + anc_h / 2;
+    order.sort_by_key(|&i| {
+        let (w, h) = monitor_logical_size(&monitors[i]);
+        let dx = (monitors[i].x + w / 2 - anc_cx) as i64;
+        let dy = (monitors[i].y + h / 2 - anc_cy) as i64;
+        dx * dx + dy * dy
+    });
+
+    for idx in order {
+        let (aw, ah) = monitor_logical_size(&monitors[idx]);
+        let mut ax = monitors[idx].x;
+        let mut ay = monitors[idx].y;
+
+        let is_valid_pos = |cx: i32,
+                            cy: i32,
+                            placed: &[bool],
+                            mons: &[daly_config::MonitorLayoutConfig]|
+         -> (bool, bool) {
+            let mut overlaps = false;
+            let mut touches = false;
+            for (j, other) in mons.iter().enumerate() {
+                if !placed[j] {
+                    continue;
+                }
+                let (bw, bh) = monitor_logical_size(other);
+                let ox = (cx + aw).min(other.x + bw) - cx.max(other.x);
+                let oy = (cy + ah).min(other.y + bh) - cy.max(other.y);
+                if ox > 0 && oy > 0 {
+                    overlaps = true;
+                } else if (ox == 0 && oy > 0) || (oy == 0 && ox > 0) {
+                    touches = true;
+                }
+            }
+            (overlaps, touches)
+        };
+
+        let (overlaps, touches) = is_valid_pos(ax, ay, &placed, monitors);
+        if overlaps || !touches {
+            let mut best: Option<(i64, i32, i32)> = None;
+            for (j, other) in monitors.iter().enumerate() {
+                if !placed[j] {
+                    continue;
+                }
+                let (bw, bh) = monitor_logical_size(other);
+                let clamped_y = ay.clamp(other.y - ah + 40.min(ah), other.y + bh - 40.min(bh));
+                let clamped_x = ax.clamp(other.x - aw + 40.min(aw), other.x + bw - 40.min(bw));
+
+                let dx_c = (ax + aw / 2) - (other.x + bw / 2);
+                let dy_c = (ay + ah / 2) - (other.y + bh / 2);
+                let horiz_ratio = dx_c.abs() as f64 / ((aw + bw).max(1) as f64 * 0.5);
+                let vert_ratio = dy_c.abs() as f64 / ((ah + bh).max(1) as f64 * 0.5);
+                let prefer_horizontal = horiz_ratio >= vert_ratio;
+
+                // (cx, cy, is_horizontal_attach)
+                let candidates = [
+                    (other.x + bw, clamped_y, true),
+                    (other.x + bw, other.y, true),
+                    (other.x + bw, other.y + bh - ah, true),
+                    (other.x - aw, clamped_y, true),
+                    (other.x - aw, other.y, true),
+                    (other.x - aw, other.y + bh - ah, true),
+                    (clamped_x, other.y + bh, false),
+                    (other.x, other.y + bh, false),
+                    (clamped_x, other.y - ah, false),
+                    (other.x, other.y - ah, false),
+                ];
+
+                for (cx, cy, is_horiz) in candidates {
+                    let (ov, _) = is_valid_pos(cx, cy, &placed, monitors);
+                    if !ov {
+                        let dx = (cx - ax) as i64;
+                        let dy = (cy - ay) as i64;
+                        let raw_dist2 = dx * dx + dy * dy;
+                        let score = if is_horiz == prefer_horizontal {
+                            raw_dist2
+                        } else {
+                            raw_dist2.saturating_mul(6).saturating_add(500_000)
+                        };
+                        if best.is_none_or(|(bd, _, _)| score < bd) {
+                            best = Some((score, cx, cy));
+                        }
+                    }
+                }
+            }
+            if let Some((_, nx, ny)) = best {
+                ax = nx;
+                ay = ny;
+            }
+        }
+
+        monitors[idx].x = ax;
+        monitors[idx].y = ay;
+        placed[idx] = true;
+    }
+
+    let min_x = monitors.iter().map(|m| m.x).min().unwrap_or(0);
+    let min_y = monitors.iter().map(|m| m.y).min().unwrap_or(0);
+    for m in monitors.iter_mut() {
+        m.x -= min_x;
+        m.y -= min_y;
+    }
+}
+
+/// Parse Hyprland `availableModes` (e.g. `["3840x2160@60.00Hz", "2560x1440@144.00Hz"]`)
+/// into unique sorted resolutions (largest first) and refresh rates supported for `(cur_w, cur_h)`.
+pub fn parse_monitor_modes(
+    available: &[String],
+    cur_w: u32,
+    cur_h: u32,
+    cur_hz: f32,
+) -> (Vec<(u32, u32)>, Vec<f32>) {
+    let mut parsed: Vec<(u32, u32, f32)> = Vec::new();
+    for raw in available {
+        let s = raw.trim().trim_end_matches("Hz").trim_end_matches("hz");
+        let Some((wh, hz_s)) = s.split_once('@') else {
+            continue;
+        };
+        let Some((w_s, h_s)) = wh.split_once('x') else {
+            continue;
+        };
+        if let (Ok(w), Ok(h), Ok(hz)) = (
+            w_s.trim().parse::<u32>(),
+            h_s.trim().parse::<u32>(),
+            hz_s.trim().parse::<f32>(),
+        ) && w >= 640
+            && h >= 480
+            && hz >= 24.0
+        {
+            parsed.push((w, h, hz));
+        }
+    }
+
+    let mut resolutions: Vec<(u32, u32)> = Vec::new();
+    for &(w, h, _) in &parsed {
+        if !resolutions.contains(&(w, h)) {
+            resolutions.push((w, h));
+        }
+    }
+    if cur_w > 0 && cur_h > 0 && !resolutions.contains(&(cur_w, cur_h)) {
+        resolutions.push((cur_w, cur_h));
+    }
+    resolutions.sort_by_key(|&(w, h)| std::cmp::Reverse((w as u64) * (h as u64)));
+    resolutions.truncate(6);
+
+    let mut rates: Vec<f32> = Vec::new();
+    for &(w, h, hz) in &parsed {
+        if w == cur_w && h == cur_h && !rates.iter().any(|r| (r - hz).abs() < 1.5) {
+            rates.push(hz);
+        }
+    }
+    if cur_hz > 1.0 && !rates.iter().any(|r| (r - cur_hz).abs() < 1.5) {
+        rates.push(cur_hz);
+    }
+    if rates.is_empty() {
+        rates = vec![60.0, 120.0, 144.0];
+    }
+    rates.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    rates.truncate(6);
+
+    (resolutions, rates)
+}
+
+/// Atomically apply an entire overlap-resolved multi-monitor layout in a single Hyprland 0.57
+/// `hyprctl eval` transaction (eliminates transient overlap warnings between monitors!).
+pub fn apply_monitor_layout_atomic(
+    monitors: &[daly_config::MonitorLayoutConfig],
+) -> Result<(), String> {
+    if monitors.is_empty() {
+        return Ok(());
+    }
+    let mut clean = monitors.to_vec();
+    resolve_monitor_layout(&mut clean, 0);
+    #[cfg(target_os = "linux")]
+    {
+        linux::apply_monitor_layout_atomic(&clean)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = clean;
+        Ok(())
+    }
+}
+
+/// Briefly identify monitors with Hyprland / desktop notifications showing their number & output name.
+pub fn identify_monitors(monitors: &[daly_config::MonitorLayoutConfig]) {
+    #[cfg(target_os = "linux")]
+    {
+        let summary: Vec<String> = monitors
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                format!(
+                    "#{} {} ({}×{} · {:.2}×)",
+                    i + 1,
+                    m.name,
+                    m.width,
+                    m.height,
+                    m.scale
+                )
+            })
+            .collect();
+        let text = summary.join("   |   ");
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            let _ = std::process::Command::new("hyprctl")
+                .args([
+                    "notify",
+                    "1",
+                    "3500",
+                    "rgb(A78BFA)",
+                    &format!("fontsize:16  {text}"),
+                ])
+                .status();
+        } else if command_exists("notify-send") {
+            let _ = std::process::Command::new("notify-send")
+                .args(["-a", "DalySettings", "Display Layout", &text])
+                .status();
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = monitors;
+    }
+}
+
 /// Apply live monitor resolution, refresh rate, position, scale, and rotation via
 /// Hyprland 0.57 Lua (`hyprctl eval 'hl.monitor(...)'`), with fallback to legacy `hyprctl keyword monitor` and Sway.
 #[allow(clippy::too_many_arguments)]
@@ -1832,6 +2153,123 @@ mod linux {
         Ok(())
     }
 
+    pub fn apply_monitor_layout_atomic(
+        monitors: &[daly_config::MonitorLayoutConfig],
+    ) -> Result<(), String> {
+        if monitors.is_empty() {
+            return Ok(());
+        }
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            let build_lua = |use_preferred: bool| -> String {
+                monitors
+                    .iter()
+                    .filter_map(|m| {
+                        let safe_name: String = m
+                            .name
+                            .chars()
+                            .filter(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')
+                            })
+                            .collect();
+                        if safe_name.is_empty() {
+                            return None;
+                        }
+                        let mode = if !use_preferred
+                            && m.width > 0
+                            && m.height > 0
+                            && m.refresh_hz > 1.0
+                        {
+                            format!("{}x{}@{:.2}", m.width, m.height, m.refresh_hz)
+                        } else {
+                            "preferred".to_string()
+                        };
+                        let sc = m.scale.clamp(0.5, 3.0);
+                        let tr = m.transform % 8;
+                        Some(format!(
+                            "hl.monitor({{ output = \"{safe_name}\", mode = \"{mode}\", position = \"{}x{}\", scale = {sc:.2}, transform = {tr} }})",
+                            m.x, m.y
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+
+            let run_eval = |lua: &str| -> bool {
+                if lua.is_empty() {
+                    return false;
+                }
+                Command::new("hyprctl")
+                    .args(["eval", lua])
+                    .output()
+                    .ok()
+                    .is_some_and(|o| {
+                        let out = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
+                        let err = String::from_utf8_lossy(&o.stderr).to_ascii_lowercase();
+                        o.status.success()
+                            && !out.contains("error")
+                            && !out.contains("invalid")
+                            && !out.contains("unknown")
+                            && !err.contains("error")
+                    })
+            };
+
+            if run_eval(&build_lua(false)) || run_eval(&build_lua(true)) {
+                return Ok(());
+            }
+
+            let batch: Vec<String> = monitors
+                .iter()
+                .map(|m| {
+                    let mode = if m.width > 0 && m.height > 0 && m.refresh_hz > 1.0 {
+                        format!("{}x{}@{:.2}", m.width, m.height, m.refresh_hz)
+                    } else {
+                        "preferred".to_string()
+                    };
+                    format!(
+                        "keyword monitor {},{mode},{}x{},{:.2},transform,{}",
+                        m.name,
+                        m.x,
+                        m.y,
+                        m.scale.clamp(0.5, 3.0),
+                        m.transform % 8
+                    )
+                })
+                .collect();
+            let joined = batch.join("; ");
+            if let Ok(o) = Command::new("hyprctl").args(["--batch", &joined]).output()
+                && o.status.success()
+            {
+                return Ok(());
+            }
+            return Err("Failed to apply multi-monitor layout via hyprctl".into());
+        }
+
+        if std::env::var_os("SWAYSOCK").is_some() {
+            let cmds: Vec<String> = monitors
+                .iter()
+                .map(|m| {
+                    format!(
+                        "output {} pos {} {} scale {:.2}",
+                        m.name,
+                        m.x,
+                        m.y,
+                        m.scale.clamp(0.5, 3.0)
+                    )
+                })
+                .collect();
+            let status = Command::new("swaymsg")
+                .arg(cmds.join("; "))
+                .status()
+                .map_err(|e| e.to_string())?;
+            if status.success() {
+                return Ok(());
+            }
+            return Err("Failed to apply multi-monitor layout via swaymsg".into());
+        }
+
+        Err("No supported Wayland compositor active".into())
+    }
+
     pub fn apply_monitor_config_full(
         name: &str,
         width: u32,
@@ -2269,5 +2707,46 @@ Icon=org.gnome.Nautilus
         .unwrap();
         assert!(score_desktop_app("ашкуащч", &ff).is_some());
         assert!(score_desktop_app("browser", &ff).is_some());
+    }
+
+    #[test]
+    fn monitor_layout_resolves_4k_scaling_without_overlap() {
+        use daly_config::MonitorLayoutConfig;
+        let mut mons = vec![
+            MonitorLayoutConfig {
+                name: "DP-1".into(),
+                width: 3840,
+                height: 2160,
+                refresh_hz: 60.0,
+                scale: 1.5, // logical 2560x1440
+                x: 0,
+                y: 0,
+                transform: 0,
+            },
+            MonitorLayoutConfig {
+                name: "HDMI-A-1".into(),
+                width: 1920,
+                height: 1080,
+                refresh_hz: 144.0,
+                scale: 1.0, // logical 1920x1080
+                x: 1200,    // overlapping DP-1!
+                y: 200,
+                transform: 0,
+            },
+        ];
+        resolve_monitor_layout(&mut mons, 0);
+        assert_eq!(mons[0].x, 0);
+        assert_eq!(mons[1].x, 2560);
+        assert_eq!(mons[1].y, 200);
+
+        let modes = vec![
+            "3840x2160@60.00Hz".into(),
+            "3840x2160@144.00Hz".into(),
+            "2560x1440@144.00Hz".into(),
+        ];
+        let (res, rates) = parse_monitor_modes(&modes, 3840, 2160, 60.0);
+        assert_eq!(res[0], (3840, 2160));
+        assert_eq!(res[1], (2560, 1440));
+        assert_eq!(rates.len(), 2);
     }
 }

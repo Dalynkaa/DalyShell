@@ -7,11 +7,13 @@ use daly_hyprland::{CompositorStatus, HyprlandConfigGenerator};
 use daly_ipc::{IpcEvent, IpcRequest, ShellSnapshot};
 use daly_renderer::ShaderRegistry;
 use daly_system::{
-    BluetoothDevice, HostInfo, ServiceAvailability, WifiNetwork, apply_monitor_config_full,
-    apply_night_light, connect_wifi_ssid, launch_command, list_bluetooth_devices, play_test_sound,
-    probe_host_info, scan_wifi_networks, set_audio_muted, set_audio_volume,
+    BluetoothDevice, HostInfo, ServiceAvailability, WifiNetwork, apply_monitor_layout_atomic,
+    apply_night_light, connect_wifi_ssid, identify_monitors, launch_command,
+    list_bluetooth_devices, monitor_logical_size, parse_monitor_modes, play_test_sound,
+    probe_host_info, resolve_monitor_layout, scan_wifi_networks, set_audio_muted, set_audio_volume,
     set_bluetooth_device_connected, set_bluetooth_enabled, set_brightness_percent,
     set_default_audio_node, set_mic_muted, set_mic_volume, set_wifi_enabled,
+    snap_monitor_during_drag,
 };
 use daly_theme::{ACCENT_PRESETS, ColorRgba, ThemeTokens};
 use daly_wayland::{ShellSurfaceSpec, spawn_window};
@@ -157,6 +159,19 @@ impl SettingsCategory {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct MonitorDragState {
+    idx: usize,
+    start_mouse_x: f32,
+    start_mouse_y: f32,
+    start_mon_x: i32,
+    start_mon_y: i32,
+    /// Locked viewport projection during drag so the canvas stays 100% rock-steady under the cursor.
+    px_per_logical: f32,
+    view_origin_x: f32,
+    view_origin_y: f32,
+}
+
 struct SettingsView {
     focus_handle: FocusHandle,
     active: SettingsCategory,
@@ -186,6 +201,10 @@ struct SettingsView {
     last_local_edit: Option<std::time::Instant>,
     saw_wayland_focus: bool,
     selected_monitor_idx: usize,
+    monitor_draft: Option<Vec<MonitorLayoutConfig>>,
+    monitor_dirty: bool,
+    monitor_drag: Option<MonitorDragState>,
+    monitor_guides: (Option<i32>, Option<i32>),
 }
 
 impl Focusable for SettingsView {
@@ -324,7 +343,141 @@ impl SettingsView {
             last_local_edit: None,
             saw_wayland_focus: false,
             selected_monitor_idx: 0,
+            monitor_draft: None,
+            monitor_dirty: false,
+            monitor_drag: None,
+            monitor_guides: (None, None),
         }
+    }
+
+    /// Build the authoritative current display layout list (draft while editing/dragging,
+    /// otherwise live Hyprland/Sway outputs with real logical coordinates & scales).
+    fn active_monitor_layouts(&self) -> Vec<MonitorLayoutConfig> {
+        if let Some(ref draft) = self.monitor_draft
+            && !draft.is_empty()
+        {
+            return draft.clone();
+        }
+        if !self.snapshot.monitors.is_empty() {
+            return self
+                .snapshot
+                .monitors
+                .iter()
+                .map(|m| {
+                    let saved = self
+                        .snapshot
+                        .config
+                        .display
+                        .monitors
+                        .iter()
+                        .find(|sm| sm.name == m.name);
+                    MonitorLayoutConfig {
+                        name: m.name.clone(),
+                        width: m.width,
+                        height: m.height,
+                        refresh_hz: m.refresh_rate,
+                        scale: if m.scale > 0.1 {
+                            m.scale
+                        } else {
+                            saved.map(|s| s.scale).unwrap_or(1.0)
+                        },
+                        x: m.x,
+                        y: m.y,
+                        transform: m.transform,
+                    }
+                })
+                .collect();
+        }
+        if !self.snapshot.config.display.monitors.is_empty() {
+            return self.snapshot.config.display.monitors.clone();
+        }
+        vec![MonitorLayoutConfig::default()]
+    }
+
+    /// Resolve all overlaps/gaps, apply atomically to Hyprland/Sway, and persist to `dalyshell.lua`.
+    fn commit_monitor_layouts(
+        &mut self,
+        mut list: Vec<MonitorLayoutConfig>,
+        anchor_idx: usize,
+        cx: &mut Context<Self>,
+    ) {
+        resolve_monitor_layout(&mut list, anchor_idx);
+        match apply_monitor_layout_atomic(&list) {
+            Ok(()) => {
+                self.status_note = Some("Display layout applied".into());
+            }
+            Err(err) => {
+                self.status_note = Some(err);
+            }
+        }
+        // Optimistically mirror into live snapshot so pills & canvas reflect immediately.
+        for mon in &list {
+            if let Some(live) = self
+                .snapshot
+                .monitors
+                .iter_mut()
+                .find(|lm| lm.name == mon.name)
+            {
+                live.width = mon.width;
+                live.height = mon.height;
+                live.refresh_rate = mon.refresh_hz;
+                live.scale = mon.scale;
+                live.x = mon.x;
+                live.y = mon.y;
+                live.transform = mon.transform;
+            }
+        }
+        self.snapshot.config.display.monitors = list;
+        self.monitor_draft = None;
+        self.monitor_dirty = false;
+        self.monitor_drag = None;
+        self.monitor_guides = (None, None);
+        self.commit_config(cx);
+    }
+
+    fn on_monitor_drag_move(
+        &mut self,
+        ev: &gpui::MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.monitor_drag else {
+            return;
+        };
+        let Some(ref mut draft) = self.monitor_draft else {
+            return;
+        };
+        if drag.idx >= draft.len() {
+            return;
+        }
+        let dx_px = f32::from(ev.position.x) - drag.start_mouse_x;
+        let dy_px = f32::from(ev.position.y) - drag.start_mouse_y;
+        let dx_log = (dx_px / drag.px_per_logical.max(0.01)).round() as i32;
+        let dy_log = (dy_px / drag.px_per_logical.max(0.01)).round() as i32;
+
+        draft[drag.idx].x = drag.start_mon_x + dx_log;
+        draft[drag.idx].y = drag.start_mon_y + dy_log;
+        let snap_logical = (16.0 / drag.px_per_logical.max(0.01)).round() as i32;
+        self.monitor_guides = snap_monitor_during_drag(draft, drag.idx, snap_logical);
+        self.monitor_dirty = true;
+        cx.notify();
+    }
+
+    fn on_monitor_drag_end(
+        &mut self,
+        _ev: &gpui::MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.monitor_drag.take() else {
+            return;
+        };
+        if let Some(ref mut draft) = self.monitor_draft {
+            // Snap cleanly flush with zero overlaps and zero gaps upon drop (macOS/Windows invariant).
+            resolve_monitor_layout(draft, drag.idx);
+        }
+        self.monitor_guides = (None, None);
+        cx.notify();
     }
 
     fn select_category(&mut self, cat: SettingsCategory, cx: &mut Context<Self>) {
@@ -1448,13 +1601,605 @@ impl SettingsView {
             // =================================================================
             // 5. DISPLAY (macOS Displays / Windows Display grade)
             // =================================================================
+            // 5. DISPLAY (macOS + Windows 11 Interactive Multi-Monitor Studio)
+            // =================================================================
             SettingsCategory::Display => {
                 let bri = &self.snapshot.system.brightness;
                 let bri_avail = matches!(bri.availability, ServiceAvailability::Available);
+                let layouts = self.active_monitor_layouts();
+                let sel_idx = self.selected_monitor_idx.min(layouts.len().saturating_sub(1));
+                let sel_mon = layouts[sel_idx].clone();
+                let live_sel = self
+                    .snapshot
+                    .monitors
+                    .iter()
+                    .find(|m| m.name == sel_mon.name);
+                let avail_modes = live_sel
+                    .map(|m| m.available_modes.as_slice())
+                    .unwrap_or(&[]);
+                let (resolutions, refresh_rates) = parse_monitor_modes(
+                    avail_modes,
+                    sel_mon.width,
+                    sel_mon.height,
+                    sel_mon.refresh_hz,
+                );
+
+                // Proportional 2D projection of all monitors into the interactive arrangement canvas
+                const STAGE_W: f32 = 660.0;
+                const STAGE_H: f32 = 236.0;
+                let (px_per_logical, view_origin_x, view_origin_y) =
+                    if let Some(drag) = self.monitor_drag {
+                        (drag.px_per_logical, drag.view_origin_x, drag.view_origin_y)
+                    } else {
+                        let mut min_x = i32::MAX;
+                        let mut min_y = i32::MAX;
+                        let mut max_x = i32::MIN;
+                        let mut max_y = i32::MIN;
+                        for m in &layouts {
+                            let (lw, lh) = monitor_logical_size(m);
+                            min_x = min_x.min(m.x);
+                            min_y = min_y.min(m.y);
+                            max_x = max_x.max(m.x + lw);
+                            max_y = max_y.max(m.y + lh);
+                        }
+                        let span_w = ((max_x - min_x).max(1280)) as f32;
+                        let span_h = ((max_y - min_y).max(720)) as f32;
+                        let scale_x = (STAGE_W - 96.0) / span_w;
+                        let scale_y = (STAGE_H - 68.0) / span_h;
+                        let ppl = scale_x.min(scale_y).clamp(0.032, 0.125);
+                        let cx_log = (min_x as f32 + max_x as f32) * 0.5;
+                        let cy_log = (min_y as f32 + max_y as f32) * 0.5;
+                        (
+                            ppl,
+                            STAGE_W * 0.5 - cx_log * ppl,
+                            STAGE_H * 0.5 - cy_log * ppl,
+                        )
+                    };
+
+                let stage_bg = if is_dark {
+                    ColorRgba::from_rgb8(13, 14, 19)
+                } else {
+                    ColorRgba::from_rgb8(236, 238, 244)
+                };
+                let tile_bg = if is_dark {
+                    ColorRgba::from_rgb8(28, 31, 40)
+                } else {
+                    ColorRgba::from_rgb8(255, 255, 255)
+                };
+                let tile_border = if is_dark {
+                    ColorRgba::new(1.0, 1.0, 1.0, 0.12)
+                } else {
+                    ColorRgba::new(0.0, 0.0, 0.0, 0.14)
+                };
+
+                let layouts_identify = layouts.clone();
+                let layouts_apply = layouts.clone();
+                let layouts_drag_src = layouts.clone();
+                let layouts_res = layouts.clone();
+                let layouts_hz = layouts.clone();
+                let layouts_sc = layouts.clone();
+                let layouts_rot = layouts.clone();
+                let layouts_align_b = layouts.clone();
+                let layouts_align_c = layouts.clone();
+                let layouts_align_t = layouts.clone();
+                let layouts_swap = layouts.clone();
+                let layouts_stack = layouts.clone();
+
+                let primary_idx = layouts
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, m)| (m.x, m.y))
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+
+                let (sel_lw, sel_lh) = monitor_logical_size(&sel_mon);
+
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(20.0))
+                    // 1. Interactive Drag-and-Drop Multi-Monitor Stage (macOS / Windows 11 pattern)
+                    .child(
+                        div()
+                            .w_full()
+                            .rounded(px(t.radii.md))
+                            .bg(hsla(if is_dark {
+                                ColorRgba::new(1.0, 1.0, 1.0, 0.028)
+                            } else {
+                                ColorRgba::new(0.0, 0.0, 0.0, 0.025)
+                            }))
+                            .p(px(14.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            // Stage Header + Identify / Reset / Apply Layout
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.5))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child("Display Arrangement"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.5))
+                                                    .text_color(hsla(t.text.muted))
+                                                    .child(if layouts.len() > 1 {
+                                                        "Drag displays to match your desk · Magnetic snap prevents overlaps"
+                                                    } else {
+                                                        "Connected display geometry and HiDPI scaling"
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                Button::new("disp-identify", "Identify")
+                                                    .variant(ButtonVariant::Ghost)
+                                                    .size(ButtonSize::Sm)
+                                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                                        identify_monitors(&layouts_identify);
+                                                        v.status_note = Some(
+                                                            "Display labels flashed on screen"
+                                                                .into(),
+                                                        );
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .when(self.monitor_dirty, |d| {
+                                                d.child(
+                                                    Button::new("disp-reset", "Reset")
+                                                        .variant(ButtonVariant::Ghost)
+                                                        .size(ButtonSize::Sm)
+                                                        .on_click(cx.listener(|v, _, _, cx| {
+                                                            v.monitor_draft = None;
+                                                            v.monitor_dirty = false;
+                                                            v.monitor_drag = None;
+                                                            v.monitor_guides = (None, None);
+                                                            cx.notify();
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("disp-apply", "Apply Layout")
+                                                        .variant(ButtonVariant::Primary)
+                                                        .size(ButtonSize::Sm)
+                                                        .on_click(cx.listener(
+                                                            move |v, _, _, cx| {
+                                                                let list = v
+                                                                    .monitor_draft
+                                                                    .clone()
+                                                                    .unwrap_or_else(|| {
+                                                                        layouts_apply.clone()
+                                                                    });
+                                                                v.commit_monitor_layouts(
+                                                                    list, sel_idx, cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            // Interactive 2D Stage Canvas
+                            .child(
+                                div()
+                                    .id("disp-canvas-stage")
+                                    .relative()
+                                    .w(px(STAGE_W))
+                                    .max_w_full()
+                                    .h(px(STAGE_H))
+                                    .mx_auto()
+                                    .rounded(px(12.0))
+                                    .bg(hsla(stage_bg))
+                                    .overflow_hidden()
+                                    // Vertical magnetic alignment guide
+                                    .when_some(self.monitor_guides.0, |d, gx| {
+                                        let sx = view_origin_x + gx as f32 * px_per_logical;
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .bottom_0()
+                                                .left(px(sx))
+                                                .w(px(1.0))
+                                                .bg(hsla(t.accent.default.with_alpha(0.65))),
+                                        )
+                                    })
+                                    // Horizontal magnetic alignment guide
+                                    .when_some(self.monitor_guides.1, |d, gy| {
+                                        let sy = view_origin_y + gy as f32 * px_per_logical;
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .left_0()
+                                                .right_0()
+                                                .top(px(sy))
+                                                .h(px(1.0))
+                                                .bg(hsla(t.accent.default.with_alpha(0.65))),
+                                        )
+                                    })
+                                    // Proportional Draggable Monitor Tiles
+                                    .children(layouts.iter().enumerate().map(|(mi, mon)| {
+                                        let (lw, lh) = monitor_logical_size(mon);
+                                        let left = view_origin_x + mon.x as f32 * px_per_logical;
+                                        let top = view_origin_y + mon.y as f32 * px_per_logical;
+                                        let mw = (lw as f32 * px_per_logical).max(76.0);
+                                        let mh = (lh as f32 * px_per_logical).max(52.0);
+                                        let active = mi == sel_idx;
+                                        let is_dragging = self
+                                            .monitor_drag
+                                            .is_some_and(|d| d.idx == mi);
+                                        let is_primary = mi == primary_idx;
+                                        let draft_seed = layouts_drag_src.clone();
+                                        let init_x = mon.x;
+                                        let init_y = mon.y;
+
+                                        div()
+                                            .id(("disp-drag-mon", mi as u64))
+                                            .absolute()
+                                            .left(px(left))
+                                            .top(px(top))
+                                            .w(px(mw))
+                                            .h(px(mh))
+                                            .rounded(px(8.0))
+                                            .overflow_hidden()
+                                            .bg(hsla(if active {
+                                                t.accent.default.with_alpha(if is_dark {
+                                                    0.18
+                                                } else {
+                                                    0.14
+                                                })
+                                            } else {
+                                                tile_bg
+                                            }))
+                                            .border(px(if active { 1.5 } else { 1.0 }))
+                                            .border_color(hsla(if active {
+                                                t.accent.default
+                                            } else {
+                                                tile_border
+                                            }))
+                                            .when(is_dragging, |d| d.opacity(0.92))
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                cx.listener(move |v, ev: &gpui::MouseDownEvent, _, cx| {
+                                                    v.selected_monitor_idx = mi;
+                                                    if v.monitor_draft.is_none() {
+                                                        v.monitor_draft = Some(draft_seed.clone());
+                                                    }
+                                                    v.monitor_drag = Some(MonitorDragState {
+                                                        idx: mi,
+                                                        start_mouse_x: f32::from(ev.position.x),
+                                                        start_mouse_y: f32::from(ev.position.y),
+                                                        start_mon_x: init_x,
+                                                        start_mon_y: init_y,
+                                                        px_per_logical,
+                                                        view_origin_x,
+                                                        view_origin_y,
+                                                    });
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .flex()
+                                            .flex_col()
+                                            .justify_between()
+                                            // Mini top-bar stripe on primary display (macOS cue)
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .h(px(if is_primary { 5.0 } else { 2.0 }))
+                                                    .bg(hsla(if is_primary {
+                                                        t.accent.default.with_alpha(0.75)
+                                                    } else {
+                                                        ColorRgba::new(0.0, 0.0, 0.0, 0.0)
+                                                    })),
+                                            )
+                                            // Center Number Badge + Output Name
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .px(px(6.0))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .items_center()
+                                                    .gap(px(2.0))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(5.0))
+                                                            .child(
+                                                                div()
+                                                                    .w(px(18.0))
+                                                                    .h(px(18.0))
+                                                                    .rounded_full()
+                                                                    .bg(hsla(if active {
+                                                                        t.accent.default
+                                                                    } else {
+                                                                        t.text.muted.with_alpha(0.35)
+                                                                    }))
+                                                                    .text_size(px(10.5))
+                                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                                    .text_color(hsla(if active {
+                                                                        ColorRgba::from_rgb8(14, 15, 20)
+                                                                    } else {
+                                                                        t.text.primary
+                                                                    }))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .child(format!("{}", mi + 1)),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(11.5))
+                                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                                    .truncate()
+                                                                    .child(mon.name.clone()),
+                                                            ),
+                                                    )
+                                                    .when(mh >= 72.0, |d| {
+                                                        d.child(
+                                                            div()
+                                                                .font_family(t.font_mono.clone())
+                                                                .text_size(px(9.5))
+                                                                .text_color(hsla(t.text.secondary))
+                                                                .child(format!(
+                                                                    "{}×{} · {:.2}×",
+                                                                    mon.width, mon.height, mon.scale
+                                                                )),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .pb(px(4.0))
+                                                    .flex()
+                                                    .justify_center()
+                                                    .child(
+                                                        div()
+                                                            .font_family(t.font_mono.clone())
+                                                            .text_size(px(8.5))
+                                                            .text_color(hsla(t.text.muted))
+                                                            .child(format!("({}, {})", mon.x, mon.y)),
+                                                    ),
+                                            )
+                                    })),
+                            )
+                            // Quick 1-Click Desk Alignment Bar (for multi-monitor setups)
+                            .when(layouts.len() > 1, |d| {
+                                d.child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    Button::new("disp-align-b", "Align Bottoms")
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .size(ButtonSize::Sm)
+                                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                                            let mut list = layouts_align_b.clone();
+                                                            let max_h = list
+                                                                .iter()
+                                                                .map(|m| monitor_logical_size(m).1)
+                                                                .max()
+                                                                .unwrap_or(1080);
+                                                            let mut cursor_x = 0;
+                                                            for m in &mut list {
+                                                                let (lw, lh) = monitor_logical_size(m);
+                                                                m.x = cursor_x;
+                                                                m.y = max_h - lh;
+                                                                cursor_x += lw;
+                                                            }
+                                                            v.commit_monitor_layouts(list, 0, cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("disp-align-c", "Align Centers")
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .size(ButtonSize::Sm)
+                                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                                            let mut list = layouts_align_c.clone();
+                                                            let max_h = list
+                                                                .iter()
+                                                                .map(|m| monitor_logical_size(m).1)
+                                                                .max()
+                                                                .unwrap_or(1080);
+                                                            let mut cursor_x = 0;
+                                                            for m in &mut list {
+                                                                let (lw, lh) = monitor_logical_size(m);
+                                                                m.x = cursor_x;
+                                                                m.y = (max_h - lh) / 2;
+                                                                cursor_x += lw;
+                                                            }
+                                                            v.commit_monitor_layouts(list, 0, cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("disp-align-t", "Align Tops")
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .size(ButtonSize::Sm)
+                                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                                            let mut list = layouts_align_t.clone();
+                                                            let mut cursor_x = 0;
+                                                            for m in &mut list {
+                                                                let (lw, _) = monitor_logical_size(m);
+                                                                m.x = cursor_x;
+                                                                m.y = 0;
+                                                                cursor_x += lw;
+                                                            }
+                                                            v.commit_monitor_layouts(list, 0, cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("disp-swap", "Swap Sides")
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .size(ButtonSize::Sm)
+                                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                                            let mut list = layouts_swap.clone();
+                                                            list.reverse();
+                                                            let max_h = list
+                                                                .iter()
+                                                                .map(|m| monitor_logical_size(m).1)
+                                                                .max()
+                                                                .unwrap_or(1080);
+                                                            let mut cursor_x = 0;
+                                                            for m in &mut list {
+                                                                let (lw, lh) = monitor_logical_size(m);
+                                                                m.x = cursor_x;
+                                                                m.y = (max_h - lh) / 2;
+                                                                cursor_x += lw;
+                                                            }
+                                                            v.commit_monitor_layouts(list, 0, cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("disp-stack", "Stack Vertical")
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .size(ButtonSize::Sm)
+                                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                                            let mut list = layouts_stack.clone();
+                                                            let max_w = list
+                                                                .iter()
+                                                                .map(|m| monitor_logical_size(m).0)
+                                                                .max()
+                                                                .unwrap_or(1920);
+                                                            let mut cursor_y = 0;
+                                                            for m in &mut list {
+                                                                let (lw, lh) = monitor_logical_size(m);
+                                                                m.x = (max_w - lw) / 2;
+                                                                m.y = cursor_y;
+                                                                cursor_y += lh;
+                                                            }
+                                                            v.commit_monitor_layouts(list, 0, cx);
+                                                        })),
+                                                ),
+                                        ),
+                                )
+                            }),
+                    )
+                    // 2. Selected Display Controls (Resolution, Refresh Rate, HiDPI Scale, Rotation)
+                    .child(
+                        SettingsGroup::titled(format!(
+                            "Display {} · {} ({sel_lw}×{sel_lh} logical)",
+                            sel_idx + 1,
+                            sel_mon.name
+                        ))
+                        .row(SettingRow::with_desc(
+                            "Scale (HiDPI)",
+                            "Neighbors automatically reflow — zero overlap warnings",
+                            {
+                                let mut seg = SegmentedControl::new("disp-scale-arr");
+                                for sc in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+                                    let list_c = layouts_sc.clone();
+                                    seg = seg.option(
+                                        format!("{sc}×"),
+                                        (sel_mon.scale - sc).abs() < 0.05,
+                                        cx.listener(move |v, _, _, cx| {
+                                            let mut list = list_c.clone();
+                                            if let Some(m) = list.get_mut(sel_idx) {
+                                                m.scale = sc;
+                                            }
+                                            v.commit_monitor_layouts(list, sel_idx, cx);
+                                        }),
+                                    );
+                                }
+                                seg
+                            },
+                        ))
+                        .row(SettingRow::with_desc(
+                            "Resolution",
+                            "Supported display modes detected from Hyprland",
+                            {
+                                let mut seg = SegmentedControl::new("disp-res");
+                                for (rw, rh) in resolutions.into_iter().take(4) {
+                                    let list_c = layouts_res.clone();
+                                    seg = seg.option(
+                                        format!("{rw}×{rh}"),
+                                        sel_mon.width == rw && sel_mon.height == rh,
+                                        cx.listener(move |v, _, _, cx| {
+                                            let mut list = list_c.clone();
+                                            if let Some(m) = list.get_mut(sel_idx) {
+                                                m.width = rw;
+                                                m.height = rh;
+                                            }
+                                            v.commit_monitor_layouts(list, sel_idx, cx);
+                                        }),
+                                    );
+                                }
+                                seg
+                            },
+                        ))
+                        .row(SettingRow::with_desc(
+                            "Refresh Rate",
+                            "Native panel refresh rate for the selected resolution",
+                            {
+                                let mut seg = SegmentedControl::new("disp-hz");
+                                for hz in refresh_rates.into_iter().take(5) {
+                                    let list_c = layouts_hz.clone();
+                                    seg = seg.option(
+                                        format!("{hz:.0}Hz"),
+                                        (sel_mon.refresh_hz - hz).abs() < 2.0,
+                                        cx.listener(move |v, _, _, cx| {
+                                            let mut list = list_c.clone();
+                                            if let Some(m) = list.get_mut(sel_idx) {
+                                                m.refresh_hz = hz;
+                                            }
+                                            v.commit_monitor_layouts(list, sel_idx, cx);
+                                        }),
+                                    );
+                                }
+                                seg
+                            },
+                        ))
+                        .row(SettingRow::with_desc(
+                            "Orientation",
+                            "Portrait & vertical monitor rotation",
+                            {
+                                let mut seg = SegmentedControl::new("disp-rot");
+                                for (tr, lbl) in [(0u8, "0°"), (1, "90°"), (2, "180°"), (3, "270°")] {
+                                    let list_c = layouts_rot.clone();
+                                    seg = seg.option(
+                                        lbl,
+                                        sel_mon.transform == tr,
+                                        cx.listener(move |v, _, _, cx| {
+                                            let mut list = list_c.clone();
+                                            if let Some(m) = list.get_mut(sel_idx) {
+                                                m.transform = tr;
+                                            }
+                                            v.commit_monitor_layouts(list, sel_idx, cx);
+                                        }),
+                                    );
+                                }
+                                seg
+                            },
+                        )),
+                    )
+                    // 3. Brightness & Night Light
                     .child(
                         SettingsGroup::titled("Brightness & Color")
                             .row(SettingRow::with_desc(
@@ -1520,382 +2265,6 @@ impl SettingsView {
                                     v.commit_config(cx);
                                 })),
                             )),
-                    )
-                    .child({
-                        // Visual Multi-Monitor Arrangement Stage (auto-synced with live monitors + Hyprland config)
-                        let stage_bg = flat_footer_bg(is_dark);
-                        let tile_bg = if is_dark {
-                            ColorRgba::new(1.0, 1.0, 1.0, 0.06)
-                        } else {
-                            ColorRgba::new(0.0, 0.0, 0.0, 0.055)
-                        };
-                        let mut layouts: Vec<MonitorLayoutConfig> =
-                            if !cfg.display.monitors.is_empty() {
-                                cfg.display.monitors.clone()
-                            } else if !self.snapshot.monitors.is_empty() {
-                                self.snapshot
-                                    .monitors
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, m)| MonitorLayoutConfig {
-                                        name: m.name.clone(),
-                                        width: m.width,
-                                        height: m.height,
-                                        refresh_hz: m.refresh_rate,
-                                        scale: m.scale,
-                                        x: (i as i32) * (m.width as i32),
-                                        y: 0,
-                                        transform: 0,
-                                    })
-                                    .collect()
-                            } else {
-                                vec![MonitorLayoutConfig::default()]
-                            };
-                        let sel_idx = self.selected_monitor_idx.min(layouts.len().saturating_sub(1));
-                        let sel_mon = layouts[sel_idx].clone();
-                        let layouts_for_mut = layouts.clone();
-                        let layouts_for_pos = layouts.clone();
-                        let layouts_for_hz = layouts.clone();
-                        let layouts_for_rot = layouts.clone();
-                        let layouts_for_scale = layouts.clone();
-
-                        // Sort visual display cards left-to-right by x coordinate
-                        layouts.sort_by_key(|m| (m.y, m.x));
-
-                        SettingsGroup::titled("Visual Display Arrangement")
-                            .row(
-                                div()
-                                    .w_full()
-                                    .p(px(14.0))
-                                    .rounded(px(t.radii.md))
-                                    .bg(hsla(stage_bg))
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap(px(12.0))
-                                    .children(layouts_for_mut.iter().enumerate().map(|(mi, mon)| {
-                                        let active = mi == sel_idx;
-                                        let card_w = ((mon.width as f32 / 14.0).clamp(112.0, 196.0))
-                                            .round();
-                                        let card_h = ((mon.height as f32 / 14.0).clamp(68.0, 118.0))
-                                            .round();
-                                        let rot_deg = (mon.transform % 4) * 90;
-                                        div()
-                                            .id(("disp-stage-mon", mi as u64))
-                                            .w(px(card_w))
-                                            .h(px(card_h))
-                                            .p(px(10.0))
-                                            .rounded(px(t.radii.sm))
-                                            .bg(hsla(if active {
-                                                t.accent.default.with_alpha(0.18)
-                                            } else {
-                                                tile_bg
-                                            }))
-                                            .when(active, |d| {
-                                                d.border(px(1.5))
-                                                    .border_color(hsla(t.accent.default))
-                                            })
-                                            .cursor_pointer()
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                cx.listener(move |v, _, _, cx| {
-                                                    v.selected_monitor_idx = mi;
-                                                    cx.notify();
-                                                }),
-                                            )
-                                            .flex()
-                                            .flex_col()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(12.0))
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .child(mon.name.clone()),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .font_family(t.font_mono.clone())
-                                                            .text_size(px(10.0))
-                                                            .text_color(hsla(t.text.muted))
-                                                            .child(format!("{}°", rot_deg)),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_family(t.font_mono.clone())
-                                                    .text_size(px(10.5))
-                                                    .text_color(hsla(t.text.secondary))
-                                                    .child(format!(
-                                                        "{}×{} @ {:.0}Hz\n({},{}) · {:.2}×",
-                                                        mon.width,
-                                                        mon.height,
-                                                        mon.refresh_hz,
-                                                        mon.x,
-                                                        mon.y,
-                                                        mon.scale
-                                                    )),
-                                            )
-                                    })),
-                            )
-                            .row(SettingRow::with_desc(
-                                format!("Position · {}", sel_mon.name),
-                                format!("Current origin: {}×{} px", sel_mon.x, sel_mon.y),
-                                SegmentedControl::new("disp-pos")
-                                    .option(
-                                        "Left",
-                                        sel_mon.x < 0,
-                                        cx.listener(move |v, _, _, cx| {
-                                            let mut list = layouts_for_pos.clone();
-                                            if let Some(m) = list.get_mut(sel_idx) {
-                                                m.x = -(m.width as i32);
-                                                m.y = 0;
-                                            }
-                                            v.snapshot.config.display.monitors = list;
-                                            v.commit_config(cx);
-                                        }),
-                                    )
-                                    .option(
-                                        "Primary (0,0)",
-                                        sel_mon.x == 0 && sel_mon.y == 0,
-                                        cx.listener({
-                                            let base = layouts_for_mut.clone();
-                                            move |v, _, _, cx| {
-                                                let mut list = if v.snapshot.config.display.monitors.is_empty() {
-                                                    base.clone()
-                                                } else {
-                                                    v.snapshot.config.display.monitors.clone()
-                                                };
-                                                if let Some(m) = list.get_mut(sel_idx) {
-                                                    m.x = 0;
-                                                    m.y = 0;
-                                                }
-                                                v.snapshot.config.display.monitors = list;
-                                                v.commit_config(cx);
-                                            }
-                                        }),
-                                    )
-                                    .option(
-                                        "Right",
-                                        sel_mon.x > 0,
-                                        cx.listener({
-                                            let base = layouts_for_mut.clone();
-                                            move |v, _, _, cx| {
-                                                let mut list = if v.snapshot.config.display.monitors.is_empty() {
-                                                    base.clone()
-                                                } else {
-                                                    v.snapshot.config.display.monitors.clone()
-                                                };
-                                                if let Some(m) = list.get_mut(sel_idx) {
-                                                    m.x = m.width as i32;
-                                                    m.y = 0;
-                                                }
-                                                v.snapshot.config.display.monitors = list;
-                                                v.commit_config(cx);
-                                            }
-                                        }),
-                                    ),
-                            ))
-                            .row(SettingRow::with_desc(
-                                "Refresh Rate",
-                                "Applied to Hyprland monitor mode",
-                                {
-                                    let mut seg = SegmentedControl::new("disp-hz");
-                                    for hz in [60.0_f32, 120.0, 144.0, 165.0] {
-                                        let list_c = layouts_for_hz.clone();
-                                        seg = seg.option(
-                                            format!("{hz:.0}Hz"),
-                                            (sel_mon.refresh_hz - hz).abs() < 2.0,
-                                            cx.listener(move |v, _, _, cx| {
-                                                let mut list = list_c.clone();
-                                                if let Some(m) = list.get_mut(sel_idx) {
-                                                    m.refresh_hz = hz;
-                                                    let _ = apply_monitor_config_full(
-                                                        &m.name,
-                                                        m.width,
-                                                        m.height,
-                                                        m.refresh_hz,
-                                                        None,
-                                                        m.scale,
-                                                        m.transform,
-                                                    );
-                                                }
-                                                v.snapshot.config.display.monitors = list;
-                                                v.commit_config(cx);
-                                            }),
-                                        );
-                                    }
-                                    seg
-                                },
-                            ))
-                            .row(SettingRow::with_desc(
-                                "HiDPI Scale",
-                                "Fractional Wayland scaling without blur",
-                                {
-                                    let mut seg = SegmentedControl::new("disp-scale-arr");
-                                    for sc in [1.0_f32, 1.25, 1.5, 2.0] {
-                                        let list_c = layouts_for_scale.clone();
-                                        seg = seg.option(
-                                            format!("{sc}×"),
-                                            (sel_mon.scale - sc).abs() < 0.05,
-                                            cx.listener(move |v, _, _, cx| {
-                                                let mut list = list_c.clone();
-                                                if let Some(m) = list.get_mut(sel_idx) {
-                                                    m.scale = sc;
-                                                    match apply_monitor_config_full(
-                                                        &m.name,
-                                                        m.width,
-                                                        m.height,
-                                                        m.refresh_hz,
-                                                        None,
-                                                        m.scale,
-                                                        m.transform,
-                                                    ) {
-                                                        Ok(()) => {
-                                                            v.status_note = Some(format!(
-                                                                "{} scale {sc}× applied",
-                                                                m.name
-                                                            ));
-                                                            if let Some(live) = v
-                                                                .snapshot
-                                                                .monitors
-                                                                .iter_mut()
-                                                                .find(|lm| lm.name == m.name)
-                                                            {
-                                                                live.scale = sc;
-                                                            }
-                                                        }
-                                                        Err(e) => v.status_note = Some(e),
-                                                    }
-                                                }
-                                                v.snapshot.config.display.monitors = list;
-                                                v.commit_config(cx);
-                                            }),
-                                        );
-                                    }
-                                    seg
-                                },
-                            ))
-                            .row(SettingRow::with_desc(
-                                "Rotation",
-                                "Orientation transform for portrait / vertical displays",
-                                {
-                                    let mut seg = SegmentedControl::new("disp-rot");
-                                    for (tr, lbl) in [(0u8, "0°"), (1, "90°"), (2, "180°"), (3, "270°")] {
-                                        let list_c = layouts_for_rot.clone();
-                                        seg = seg.option(
-                                            lbl,
-                                            sel_mon.transform == tr,
-                                            cx.listener(move |v, _, _, cx| {
-                                                let mut list = list_c.clone();
-                                                if let Some(m) = list.get_mut(sel_idx) {
-                                                    m.transform = tr;
-                                                    let _ = apply_monitor_config_full(
-                                                        &m.name,
-                                                        m.width,
-                                                        m.height,
-                                                        m.refresh_hz,
-                                                        None,
-                                                        m.scale,
-                                                        m.transform,
-                                                    );
-                                                }
-                                                v.snapshot.config.display.monitors = list;
-                                                v.commit_config(cx);
-                                            }),
-                                        );
-                                    }
-                                    seg
-                                },
-                            ))
-                    })
-                    .child(
-                        SettingsGroup::titled("Connected Displays")
-                            .when(self.snapshot.monitors.is_empty(), |g| {
-                                g.row(SettingRow::with_desc(
-                                    "No Hyprland outputs detected",
-                                    "Monitor resolution, refresh rate, and scaling appear live inside a Hyprland session",
-                                    Badge::new("Standby", BadgeTone::Neutral),
-                                ))
-                            })
-                            .rows(self.snapshot.monitors.iter().enumerate().map(|(idx, m)| {
-                                let (w, h, hz) = (m.width, m.height, m.refresh_rate);
-                                let mut seg = SegmentedControl::new(format!("mon-sc-{idx}"));
-                                for sc in [1.0_f32, 1.25, 1.5, 2.0] {
-                                    let mon_name = m.name.clone();
-                                    seg = seg.option(
-                                        format!("{sc}×"),
-                                        (m.scale - sc).abs() < 0.05,
-                                        cx.listener(move |v, _, _, cx| {
-                                            match apply_monitor_config_full(
-                                                &mon_name,
-                                                w,
-                                                h,
-                                                hz,
-                                                None,
-                                                sc,
-                                                0,
-                                            ) {
-                                                Ok(()) => {
-                                                    v.status_note = Some(format!(
-                                                        "{mon_name} scale {sc}× applied"
-                                                    ));
-                                                    if let Some(live) = v
-                                                        .snapshot
-                                                        .monitors
-                                                        .iter_mut()
-                                                        .find(|lm| lm.name == mon_name)
-                                                    {
-                                                        live.scale = sc;
-                                                    }
-                                                }
-                                                Err(e) => v.status_note = Some(e),
-                                            }
-                                            if let Some(saved) = v
-                                                .snapshot
-                                                .config
-                                                .display
-                                                .monitors
-                                                .iter_mut()
-                                                .find(|sm| sm.name == mon_name)
-                                            {
-                                                saved.scale = sc;
-                                            } else {
-                                                let offset_x = (idx as i32)
-                                                    * ((w as f32 / sc).round() as i32);
-                                                v.snapshot.config.display.monitors.push(
-                                                    MonitorLayoutConfig {
-                                                        name: mon_name.clone(),
-                                                        width: w,
-                                                        height: h,
-                                                        refresh_hz: hz,
-                                                        x: offset_x,
-                                                        y: 0,
-                                                        scale: sc,
-                                                        transform: 0,
-                                                    },
-                                                );
-                                            }
-                                            v.commit_config(cx);
-                                        }),
-                                    );
-                                }
-                                SettingRow::with_desc(
-                                    format!(
-                                        "{}{}",
-                                        m.name,
-                                        if m.focused { " · Primary" } else { "" }
-                                    ),
-                                    format!("{w}×{h} @ {hz:.0}Hz · Scale {:.2}×", m.scale),
-                                    seg,
-                                )
-                                .into_any_element()
-                            })),
                     )
                     .into_any_element()
             }
@@ -3497,6 +3866,8 @@ impl Render for SettingsView {
             .id("daly-settings-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_move(cx.listener(Self::on_monitor_drag_move))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(Self::on_monitor_drag_end))
             .size_full()
             .bg(hsla(canvas_bg))
             .when(client_rounded, |d| {
@@ -3645,6 +4016,21 @@ fn main() {
         )
         .init();
 
+    let args: Vec<String> = std::env::args().collect();
+    let initial_cat = args
+        .iter()
+        .position(|a| a == "--section")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| match s.to_ascii_lowercase().as_str() {
+            "display" | "displays" | "monitors" => Some(SettingsCategory::Display),
+            "appearance" => Some(SettingsCategory::Appearance),
+            "window" | "wm" => Some(SettingsCategory::WindowManagement),
+            "audio" | "sound" => Some(SettingsCategory::Audio),
+            "network" | "wifi" => Some(SettingsCategory::Network),
+            "bluetooth" | "bt" => Some(SettingsCategory::Bluetooth),
+            _ => None,
+        });
+
     let cfg = ConfigStore::new()
         .and_then(|s| s.load_or_create())
         .unwrap_or_default();
@@ -3661,7 +4047,13 @@ fn main() {
             );
             let cfg_clone = cfg.clone();
             spawn_window(cx, opts, move |win, cx| {
-                cx.new(|cx| SettingsView::new(win, cx, cfg_clone))
+                cx.new(|cx| {
+                    let mut view = SettingsView::new(win, cx, cfg_clone);
+                    if let Some(cat) = initial_cat {
+                        view.active = cat;
+                    }
+                    view
+                })
             });
             cx.activate(true);
         });

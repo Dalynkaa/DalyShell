@@ -1822,21 +1822,13 @@ fn apply_compositor_config_live(config: &DalyConfig) {
                     fx.shadows_enabled,
                     cfg.animations.enabled,
                 );
-                let _ = std::process::Command::new("hyprctl")
-                    .args(["--batch", &batch])
-                    .output();
-                for mon in &cfg.display.monitors {
-                    let _ = daly_system::apply_monitor_config_full(
-                        &mon.name,
-                        mon.width,
-                        mon.height,
-                        mon.refresh_hz,
-                        Some((mon.x, mon.y)),
-                        mon.scale,
-                        mon.transform,
-                    );
-                }
-                return;
+        let _ = std::process::Command::new("hyprctl")
+            .args(["--batch", &batch])
+            .output();
+        if !cfg.display.monitors.is_empty() {
+            let _ = daly_system::apply_monitor_layout_atomic(&cfg.display.monitors);
+        }
+        return;
             }
 
             if std::env::var_os("SWAYSOCK").is_some() {
@@ -2062,6 +2054,16 @@ fn probe_sway_fallback(
                 .unwrap_or(60.0);
             let scale = m.get("scale").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
             let focused = m.get("focused").and_then(|v| v.as_bool()).unwrap_or(false);
+            let x = m
+                .get("rect")
+                .and_then(|r| r.get("x"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0) as i32;
+            let y = m
+                .get("rect")
+                .and_then(|r| r.get("y"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0) as i32;
             monitors.push(daly_hyprland::MonitorInfo {
                 id: idx as i32,
                 name,
@@ -2069,9 +2071,13 @@ fn probe_sway_fallback(
                 width,
                 height,
                 refresh_rate,
+                x,
+                y,
                 scale,
+                transform: 0,
                 active_workspace_id: focused_ws,
                 focused,
+                available_modes: vec![format!("{width}x{height}@{refresh_rate:.2}Hz")],
             });
         }
     }
