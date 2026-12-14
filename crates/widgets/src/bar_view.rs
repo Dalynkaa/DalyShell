@@ -145,6 +145,94 @@ fn render_tray_icon(item: &TrayItem, t: &ThemeTokens) -> impl IntoElement {
         .into_any_element()
 }
 
+/// Resolved workspace pill shown inside `DalyBar`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarWorkspaceSlot {
+    pub id: i32,
+    pub name: String,
+    pub active: bool,
+    pub occupied: bool,
+}
+
+/// Build the ordered list of workspace slots rendered in `DalyBar`.
+///
+/// Honors `config.bar.visible_workspaces`:
+/// - `0` (Auto): show only currently existing compositor workspaces (fallback `1` online, `1..=5` offline).
+/// - `1..=10`: always show numbered slots `1..=N`, plus any active/occupied workspace with `id > N`.
+pub fn resolve_bar_workspaces(snapshot: &ShellSnapshot) -> Vec<BarWorkspaceSlot> {
+    use std::collections::BTreeMap;
+
+    let mut real: BTreeMap<i32, &daly_hyprland::WorkspaceInfo> = BTreeMap::new();
+    for ws in &snapshot.workspaces {
+        if ws.id > 0 {
+            real.insert(ws.id, ws);
+        }
+    }
+
+    let pinned = snapshot.config.bar.visible_workspaces.min(10) as i32;
+    let mut slots = Vec::new();
+
+    if pinned > 0 {
+        for id in 1..=pinned {
+            if let Some(ws) = real.get(&id) {
+                slots.push(BarWorkspaceSlot {
+                    id,
+                    name: ws.name.clone(),
+                    active: ws.active,
+                    occupied: ws.windows > 0,
+                });
+            } else {
+                slots.push(BarWorkspaceSlot {
+                    id,
+                    name: id.to_string(),
+                    active: false,
+                    occupied: false,
+                });
+            }
+        }
+        // Never hide an active/occupied higher workspace (e.g. WS 8 when pinned = 5)
+        for (&id, ws) in real.range((pinned + 1)..) {
+            slots.push(BarWorkspaceSlot {
+                id,
+                name: ws.name.clone(),
+                active: ws.active,
+                occupied: ws.windows > 0,
+            });
+        }
+    } else if !real.is_empty() {
+        for (&id, ws) in &real {
+            slots.push(BarWorkspaceSlot {
+                id,
+                name: ws.name.clone(),
+                active: ws.active,
+                occupied: ws.windows > 0,
+            });
+        }
+    } else {
+        let count = if matches!(snapshot.compositor_status, CompositorStatus::Connected { .. }) {
+            1
+        } else {
+            5
+        };
+        for id in 1..=count {
+            slots.push(BarWorkspaceSlot {
+                id,
+                name: id.to_string(),
+                active: id == 1,
+                occupied: false,
+            });
+        }
+    }
+
+    if !slots.iter().any(|s| s.active)
+        && let Some(first) = slots.first_mut()
+    {
+        first.active = true;
+    }
+
+    slots
+}
+
 impl RenderOnce for DalyBarStrip {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _connected = self.connected_to_core;
@@ -228,113 +316,69 @@ impl RenderOnce for DalyBarStrip {
         const WS_GAP: f32 = 2.0;
         const WS_STRIDE: f32 = WS_SLOT_W + WS_GAP;
 
-        let ws_row = if self.snapshot.workspaces.is_empty() {
-            let fallback: Vec<(i32, bool)> = if matches!(
-                self.snapshot.compositor_status,
-                CompositorStatus::Connected { .. }
-            ) {
-                vec![(1, true)]
-            } else {
-                vec![(1, true), (2, false), (3, false), (4, false), (5, false)]
-            };
-            let active_idx = fallback.iter().position(|(_, a)| *a).unwrap_or(0) as f32;
-            let pill_x = self.motion.ws_index.unwrap_or(active_idx) * WS_STRIDE;
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(WS_GAP))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(pill_x))
-                        .top(px(0.0))
-                        .w(px(WS_SLOT_W))
-                        .h(px(20.0))
-                        .rounded_full()
-                        .bg(hsla(active_ws_bg)),
-                )
-                .children(fallback.into_iter().map(|(id, active)| {
-                    div()
-                        .relative()
-                        .h(px(20.0))
-                        .w(px(WS_SLOT_W))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(11.5))
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
+        let ws_slots = resolve_bar_workspaces(&self.snapshot);
+        let active_idx = ws_slots.iter().position(|w| w.active).unwrap_or(0) as f32;
+        let clamped_motion = self
+            .motion
+            .ws_index
+            .unwrap_or(active_idx)
+            .clamp(0.0, ws_slots.len().saturating_sub(1) as f32);
+        let pill_x = clamped_motion * WS_STRIDE;
+
+        let ws_row = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(WS_GAP))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(pill_x))
+                    .top(px(0.0))
+                    .w(px(WS_SLOT_W))
+                    .h(px(20.0))
+                    .rounded_full()
+                    .bg(hsla(active_ws_bg)),
+            )
+            .children(ws_slots.into_iter().map(|ws| {
+                let ws_id = ws.id;
+                let active = ws.active;
+                let occupied = ws.occupied;
+                let handler = on_action.clone();
+                div()
+                    .id(("bar-ws", ws_id as u64))
+                    .relative()
+                    .h(px(20.0))
+                    .w(px(WS_SLOT_W))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(!active, move |d| d.hover(move |s| s.bg(hsla(hover))))
+                    .when(handler.is_some(), move |d| {
+                        let h = handler.unwrap();
+                        d.on_mouse_down(MouseButton::Left, move |_, win, cx| {
+                            h(IpcRequest::SwitchWorkspace { id: ws_id }, win, cx);
                         })
-                        .text_color(hsla(if active { t.text.primary } else { t.text.muted }))
-                        .child(format!("{id}"))
-                }))
-        } else {
-            let active_idx = self
-                .snapshot
-                .workspaces
-                .iter()
-                .position(|w| w.active)
-                .unwrap_or(0) as f32;
-            let pill_x = self.motion.ws_index.unwrap_or(active_idx) * WS_STRIDE;
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(WS_GAP))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(pill_x))
-                        .top(px(0.0))
-                        .w(px(WS_SLOT_W))
-                        .h(px(20.0))
-                        .rounded_full()
-                        .bg(hsla(active_ws_bg)),
-                )
-                .children(self.snapshot.workspaces.iter().map(|ws| {
-                    let ws_id = ws.id;
-                    let active = ws.active;
-                    let occupied = ws.windows > 0;
-                    let handler = on_action.clone();
-                    div()
-                        .id(("bar-ws", ws_id as u64))
-                        .relative()
-                        .h(px(20.0))
-                        .w(px(WS_SLOT_W))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .when(!active, move |d| d.hover(move |s| s.bg(hsla(hover))))
-                        .when(handler.is_some(), move |d| {
-                            let h = handler.unwrap();
-                            d.on_mouse_down(MouseButton::Left, move |_, win, cx| {
-                                h(IpcRequest::SwitchWorkspace { id: ws_id }, win, cx);
-                            })
-                        })
-                        .text_size(px(11.5))
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else if occupied {
-                            FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(hsla(if active {
-                            t.text.primary
-                        } else if occupied {
-                            t.text.secondary
-                        } else {
-                            t.text.muted
-                        }))
-                        .child(ws.name.clone())
-                }))
-        };
+                    })
+                    .text_size(px(11.5))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else if occupied {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(hsla(if active {
+                        t.text.primary
+                    } else if occupied {
+                        t.text.secondary
+                    } else {
+                        t.text.muted
+                    }))
+                    .child(ws.name)
+            }));
         let layout_badge_el = if bar_cfg.show_layout_badge {
             let layout_label = self
                 .snapshot
@@ -1123,5 +1167,48 @@ impl RenderOnce for DalyBarStrip {
             .child(left)
             .child(center)
             .child(right)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daly_config::LayoutKind;
+    use daly_hyprland::WorkspaceInfo;
+
+    fn ws(id: i32, active: bool, windows: u32) -> WorkspaceInfo {
+        WorkspaceInfo {
+            id,
+            name: id.to_string(),
+            monitor: "DP-1".into(),
+            windows,
+            active,
+            layout: LayoutKind::Dwindle,
+        }
+    }
+
+    #[test]
+    fn visible_workspaces_pads_fixed_count_and_preserves_higher_occupied() {
+        let mut snap = ShellSnapshot::default();
+        snap.config.bar.visible_workspaces = 5;
+        snap.workspaces = vec![ws(1, true, 2), ws(2, false, 1), ws(8, false, 1)];
+
+        let slots = resolve_bar_workspaces(&snap);
+        let ids: Vec<i32> = slots.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4, 5, 8]);
+        assert!(slots[0].active && slots[0].occupied);
+        assert!(!slots[2].occupied);
+        assert!(slots[5].occupied);
+    }
+
+    #[test]
+    fn visible_workspaces_zero_auto_mode_shows_only_existing() {
+        let mut snap = ShellSnapshot::default();
+        snap.config.bar.visible_workspaces = 0;
+        snap.workspaces = vec![ws(1, true, 1), ws(2, false, 1)];
+
+        let slots = resolve_bar_workspaces(&snap);
+        let ids: Vec<i32> = slots.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec![1, 2]);
     }
 }

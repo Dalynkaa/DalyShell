@@ -2383,13 +2383,15 @@ impl SettingsView {
             // =================================================================
             // 6. WORKSPACES
             // =================================================================
-            SettingsCategory::Workspaces => div()
-                .flex()
-                .flex_col()
-                .gap(px(20.0))
-                .child(
-                    SettingsGroup::titled("Per-Workspace Layout Rules")
-                        .rows((1..=6).map(|ws_id| {
+            SettingsCategory::Workspaces => {
+                let ws_rule_count = (cfg.bar.visible_workspaces as i32).clamp(5, 10);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.0))
+                    .child(
+                        SettingsGroup::titled("Per-Workspace Layout Rules")
+                            .rows((1..=ws_rule_count).map(|ws_id| {
                             let current = cfg
                                 .window_management
                                 .workspace_layouts
@@ -2462,8 +2464,9 @@ impl SettingsView {
                                     v.commit_config(cx);
                                 })),
                         )),
-                )
-                .into_any_element(),
+                    )
+                    .into_any_element()
+            }
 
             // =================================================================
             // 7. KEYBOARD SHORTCUTS (Single Source of Truth -> DalyKeys)
@@ -2611,6 +2614,27 @@ impl SettingsView {
                             .steps(7)
                             .on_change(cx.listener(|v, val: &f32, _, cx| {
                                 v.snapshot.config.bar.height = val.round() as u32;
+                                v.commit_config(cx);
+                            })),
+                        ))
+                        .row(SettingRow::with_desc(
+                            "Workspaces Shown",
+                            "Always display 1..N workspaces in DalyBar (Auto shows only active ones)",
+                            Slider::new(
+                                "bar-ws-count",
+                                cfg.bar.visible_workspaces.min(10) as f32,
+                                0.0,
+                                10.0,
+                                if cfg.bar.visible_workspaces == 0 {
+                                    "Auto".into()
+                                } else {
+                                    format!("{}", cfg.bar.visible_workspaces.min(10))
+                                },
+                            )
+                            .steps(10)
+                            .on_change(cx.listener(|v, val: &f32, _, cx| {
+                                v.snapshot.config.bar.visible_workspaces =
+                                    val.round().clamp(0.0, 10.0) as u32;
                                 v.commit_config(cx);
                             })),
                         ))

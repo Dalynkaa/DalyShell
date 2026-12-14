@@ -159,6 +159,8 @@ pub struct BarConfig {
     pub style: BarStyle,
     pub position: BarPosition,
     pub height: u32,
+    /// Number of persistent numbered workspaces shown in DalyBar (`0` = dynamic / open only, `1..=10` = fixed slots).
+    pub visible_workspaces: u32,
     pub show_layout_badge: bool,
     pub show_active_window: bool,
     pub show_media: bool,
@@ -177,6 +179,7 @@ impl Default for BarConfig {
             style: BarStyle::EdgeToEdge,
             position: BarPosition::Top,
             height: 32,
+            visible_workspaces: 5,
             show_layout_badge: false,
             show_active_window: true,
             show_media: true,

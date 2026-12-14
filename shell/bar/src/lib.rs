@@ -3,7 +3,7 @@ use daly_config::{BarPosition, BarStyle, ConfigStore, DalyConfig};
 use daly_ipc::{IpcEvent, IpcRequest, ShellSnapshot, ShellSurface};
 use daly_theme::ThemeTokens;
 use daly_wayland::ShellSurfaceSpec;
-use daly_widgets::bar_view::{BarMotion, DalyBarStrip};
+use daly_widgets::bar_view::{BarMotion, DalyBarStrip, resolve_bar_workspaces};
 use daly_widgets::ipc_bridge::{BridgeMsg, CoreIpcBridge};
 use daly_widgets::set_theme;
 use gpui::{
@@ -51,8 +51,7 @@ impl DalyBarView {
         bridge: CoreIpcBridge,
     ) -> Self {
         let initial_clock = Self::clock_key(snapshot.config.bar.show_clock_seconds);
-        let active_idx = snapshot
-            .workspaces
+        let active_idx = resolve_bar_workspaces(&snapshot)
             .iter()
             .position(|w| w.active)
             .unwrap_or(0) as f32;
@@ -108,7 +107,10 @@ impl DalyBarView {
     }
 
     fn apply_snapshot(&mut self, snap: ShellSnapshot) {
-        let active_idx = snap.workspaces.iter().position(|w| w.active).unwrap_or(0) as f32;
+        let active_idx = resolve_bar_workspaces(&snap)
+            .iter()
+            .position(|w| w.active)
+            .unwrap_or(0) as f32;
         if !self.ws_initialized {
             self.ws_spring.set_target(active_idx);
             self.ws_spring.snap_to_target();
