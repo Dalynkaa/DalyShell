@@ -119,14 +119,14 @@ impl ShellSurfaceSpec {
             layer: SurfaceLayer::Overlay,
             anchor: SurfaceAnchor {
                 top: true,
-                bottom: false,
-                left: false,
+                bottom: true,
+                left: true,
                 right: true,
             },
             exclusive_zone: None,
-            // wlr-layer-shell exclusive_zone=0 already offsets below DalyBar's exclusive zone
+            // Full-screen transparent click-outside catcher below DalyBar's exclusive zone
             margin: Some((0.0, 0.0, 0.0, 0.0)),
-            keyboard: KeyboardMode::OnDemand,
+            keyboard: KeyboardMode::Exclusive,
             width: 392.0,
             height: 564.0,
             focus_on_open: true,
@@ -160,7 +160,7 @@ impl ShellSurfaceSpec {
         }
     }
 
-    /// Borderless floating Notification Center stream anchored top-right.
+    /// Borderless floating Notification Center stream anchored top-right with click-outside dismiss.
     pub fn notification_center(_bar_height: u32) -> Self {
         Self {
             namespace: "dalyshell-notify".into(),
@@ -168,13 +168,13 @@ impl ShellSurfaceSpec {
             layer: SurfaceLayer::Overlay,
             anchor: SurfaceAnchor {
                 top: true,
-                bottom: false,
-                left: false,
+                bottom: true,
+                left: true,
                 right: true,
             },
             exclusive_zone: None,
             margin: Some((0.0, 0.0, 0.0, 0.0)),
-            keyboard: KeyboardMode::OnDemand,
+            keyboard: KeyboardMode::Exclusive,
             width: 400.0,
             height: 520.0,
             focus_on_open: true,
@@ -315,13 +315,13 @@ impl ShellSurfaceSpec {
             layer: SurfaceLayer::Overlay,
             anchor: SurfaceAnchor {
                 top: true,
-                bottom: false,
-                left: false,
+                bottom: true,
+                left: true,
                 right: true,
             },
             exclusive_zone: None,
             margin: Some((0.0, 0.0, 0.0, 0.0)),
-            keyboard: KeyboardMode::OnDemand,
+            keyboard: KeyboardMode::Exclusive,
             width: 376.0,
             height: 318.0,
             focus_on_open: true,

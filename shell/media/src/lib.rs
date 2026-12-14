@@ -160,18 +160,32 @@ impl Render for MediaView {
         let media = self.snapshot.primary_media.clone();
 
         div()
-            .w_full()
+            .id("daly-media-backdrop")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, _, win, cx| v.begin_close(win, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|v, _, win, cx| v.begin_close(win, cx)),
+            )
+            .size_full()
             .pt(px(overlay_top_inset() + 12.0 + dy))
             .pr(px(12.0))
-            .pl(px(14.0))
             .pb(px(16.0))
-            .opacity(p.max(0.01))
+            .flex()
+            .justify_end()
+            .items_start()
             .child(
                 div()
                     .id("daly-media-root")
-                    .track_focus(&self.focus_handle)
-                    .on_key_down(cx.listener(Self::on_key_down))
-                    .w_full()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .w(px(352.0))
+                    .max_w_full()
+                    .opacity(p.max(0.01))
                     .rounded(px(radius))
                     .bg(hsla(flat_surface_bg_themed(&t)))
                     .border_1()

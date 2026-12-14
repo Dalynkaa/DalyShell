@@ -13,8 +13,8 @@ use daly_widgets::{
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Context, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, QuitMode, Render, StatefulInteractiveElement, Styled,
-    Window, WindowHandle, div, px,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, QuitMode, Render,
+    StatefulInteractiveElement, Styled, Window, WindowHandle, div, px,
 };
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -453,15 +453,34 @@ impl Render for NotifyCenterView {
             .id("daly-notify-center-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, _, win, cx| v.begin_close(win, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|v, _, win, cx| v.begin_close(win, cx)),
+            )
             .size_full()
             .when(top_inset > 0.0, |d| d.pt(px(top_inset)))
             .pt(px(12.0))
-            .opacity(drawer_p.max(0.01))
-            .font_family(t.font_ui.clone())
-            .text_color(hsla(t.text.primary))
             .flex()
-            .flex_col()
-            .gap(px(4.0))
+            .justify_end()
+            .items_start()
+            .child(
+                div()
+                    .id("daly-notify-center-panel")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .w(px(392.0))
+                    .max_w_full()
+                    .max_h(px(520.0))
+                    .opacity(drawer_p.max(0.01))
+                    .font_family(t.font_ui.clone())
+                    .text_color(hsla(t.text.primary))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
             // Minimal flat floating header
             .child(
                 div()
@@ -630,7 +649,8 @@ impl Render for NotifyCenterView {
                                 ))
                         })),
                 )
-            })
+            }),
+            )
     }
 }
 

@@ -697,21 +697,35 @@ impl Render for ControlView {
 
         div()
             .id("daly-control-outer")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, _, win, cx| {
+                    if !is_slider_dragging(cx) {
+                        v.begin_close(win, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|v, _, win, cx| v.begin_close(win, cx)),
+            )
             .size_full()
-            .pl(px(18.0))
             .pr(px(12.0))
             .pt(px(2.0 + top_inset + (10.0 - sheet_slide_y)))
             .pb(px(26.0))
-            .opacity(sheet_p.max(0.01))
             .flex()
-            .flex_col()
-            .items_stretch()
+            .justify_end()
+            .items_start()
             .child(
                 div()
                     .id("daly-control-root")
-                    .track_focus(&self.focus_handle)
-                    .on_key_down(cx.listener(Self::on_key_down))
-                    .w_full()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .w(px(364.0))
+                    .max_w_full()
+                    .opacity(sheet_p.max(0.01))
                     .rounded(px(t.radii.lg.min(14.0)))
                     .bg(hsla(panel_bg))
                     .border_1()
